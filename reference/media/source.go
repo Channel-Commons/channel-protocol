@@ -4,6 +4,7 @@ package media
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -77,6 +78,25 @@ type Feed interface {
 	Connect(ctx context.Context, parts []string) (*protocol.Timeline, error)
 	// Serve sends the parts. It waits while the channel is offline.
 	Serve(ctx context.Context, w *rpc.Stream, parts []string) error
+}
+
+// Report is what a feed tells its users, and what it remembers if the service
+// restarts. Both are sent and kept as JSON.
+type Report struct {
+	Status    any
+	Memory    any
+	Timeline  string   // where the status was read, if the channel is live
+	MediaTime *float64 // the same
+}
+
+// Reporter is a feed whose status changes. A service announces each change on
+// the text channels that name the feed, and keeps its memory.
+type Reporter interface {
+	Feed
+	Changes() <-chan struct{}
+	Report() Report
+	// Restore receives the memory of an earlier run before the first Run.
+	Restore(memory json.RawMessage) error
 }
 
 // New opens the kind of feed that cfg describes.

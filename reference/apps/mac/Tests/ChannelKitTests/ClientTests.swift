@@ -30,6 +30,7 @@ final class ClientTests: XCTestCase {
                 {"state":"live","mode":"\(mode)","video":{"video":"a","title":"A","seconds":60},"position":\(position),"media_time":\(time)}
                 """.utf8))
         }
+        XCTAssertNil(try status("playing").next)
         let playing = try status("playing"), paused = try status("paused")
         XCTAssertFalse(playing.reached(at: 98))
         XCTAssertEqual(playing.position(at: 98), 40)

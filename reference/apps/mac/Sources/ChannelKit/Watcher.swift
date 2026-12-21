@@ -275,6 +275,7 @@ public final class Watcher {
     public func play(_ video: Video? = nil) { command("play", Play(video: video?.video)) }
     public func pause() { command("pause", Empty()) }
     public func end() { command("stop", Empty()) }
+    public func skip() { command("skip", Empty()) }
     public func seek(_ position: Double) {
         let last = status?.video?.seconds ?? position
         command("seek", Play(position: min(max(position, 0), last)))

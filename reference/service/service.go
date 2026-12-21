@@ -38,6 +38,11 @@ type Config struct {
 	Channels    []ChannelConfig         `json:"channels"`
 	Sources     map[string]media.Config `json:"sources,omitempty"`
 
+	// A program that uses this package can add feeds of its own, which channels
+	// name as their source, and operations.
+	Feeds      map[string]media.Feed `json:"-"`
+	Operations []Operation           `json:"-"`
+
 	Network   string        `json:"-"` // entry URL of the network root
 	URL       string        `json:"-"` // where this service answers
 	Dir       string        `json:"-"`
@@ -54,7 +59,7 @@ type state struct {
 	Grants     map[string]*protocol.Grant `json:"grants"`
 	Queues     map[string]*queue.Queue    `json:"queues"`
 	Sequences  map[string]int64           `json:"sequences"`
-	Positions  map[string]media.Position  `json:"positions,omitempty"` // of each player
+	Positions  map[string]json.RawMessage `json:"positions,omitempty"` // what each source remembers
 	Published  map[string]queue.Seen      `json:"published"`
 }
 
@@ -64,6 +69,7 @@ type Service struct {
 	link    *client.Client
 	ops     []*rpc.Op
 	sources map[string]media.Feed
+	added   []*rpc.Op // Config.Operations
 
 	mu        sync.Mutex
 	st        state
@@ -96,17 +102,28 @@ func New(cfg Config) (*Service, error) {
 		s.st.Key = protocol.NewKey()
 	}
 	if s.st.Positions == nil {
-		s.st.Positions = map[string]media.Position{}
+		s.st.Positions = map[string]json.RawMessage{}
 	}
 	for name, c := range cfg.Sources {
 		feed, err := media.New(name, c, cfg.Log)
 		if err != nil {
 			return nil, err
 		}
-		if p, ok := feed.(*media.Player); ok {
-			p.Restore(s.st.Positions[name])
+		s.sources[name] = feed
+	}
+	for name, feed := range cfg.Feeds {
+		if s.sources[name] != nil {
+			return nil, fmt.Errorf("there are two sources named %s", name)
 		}
 		s.sources[name] = feed
+	}
+	for name, feed := range s.sources {
+		r, ok := feed.(media.Reporter)
+		if memory := s.st.Positions[name]; ok && memory != nil {
+			if err := r.Restore(memory); err != nil {
+				return nil, fmt.Errorf("source %s cannot continue: %w", name, err)
+			}
+		}
 	}
 	for _, c := range cfg.Channels {
 		for _, policy := range []string{c.Access.of(protocol.Read), c.Access.of(protocol.Write)} {
@@ -132,6 +149,20 @@ func New(cfg Config) (*Service, error) {
 	}
 	if err := s.checkPlayers(); err != nil {
 		return nil, err
+	}
+	for _, make := range cfg.Operations {
+		op, err := make(s)
+		if err != nil {
+			return nil, err
+		}
+		s.added = append(s.added, op)
+	}
+	names := map[string]bool{}
+	for _, op := range s.operations() {
+		if names[op.Info.Name] {
+			return nil, fmt.Errorf("there are two operations named %s", op.Info.Name)
+		}
+		names[op.Info.Name] = true
 	}
 	s.link = client.New(cfg.Network, s.st.Key, cfg.HTTP, false)
 	return s, s.save()
@@ -177,8 +208,8 @@ func (s *Service) Run(ctx context.Context) {
 		}
 	}
 	for name, src := range s.sources {
-		if p, ok := src.(*media.Player); ok {
-			running.Go(func() { s.follow(ctx, name, p) })
+		if r, ok := src.(media.Reporter); ok {
+			running.Go(func() { s.follow(ctx, name, r) })
 		}
 	}
 	for {
@@ -285,11 +316,10 @@ func (s *Service) authenticate(bearer string) (*rpc.Caller, error) {
 	return &rpc.Caller{Identity: c.Subject, Act: c.Act, App: c.App}, nil
 }
 
-// Handler serves the service's interfaces.
-func (s *Service) Handler() http.Handler {
+func (s *Service) operations() []*rpc.Op {
 	describe := rpc.Define("describe", "GET", "/.well-known/channel", "Describe this service and its operations", s.describe)
 	describe.Public = true
-	s.ops = []*rpc.Op{
+	ops := []*rpc.Op{
 		describe,
 		rpc.Define("request_access", "POST", "/v1/access", "Ask for read or write access to a channel", s.requestAccess),
 		rpc.Define("list_access", "GET", "/v1/access", "List your grants, or all grants if you own the service", s.listAccess),
@@ -302,7 +332,12 @@ func (s *Service) Handler() http.Handler {
 		rpc.Define("pull_item", "POST", "/v1/queue/pulls", "Lease the next queue item", s.pull),
 		rpc.Define("ack_item", "POST", "/v1/queue/acknowledgements", "Consume a leased queue item", s.ack),
 	}
-	s.ops = append(s.ops, s.playerOps()...)
+	return append(append(ops, s.playerOps()...), s.added...)
+}
+
+// Handler serves the service's interfaces.
+func (s *Service) Handler() http.Handler {
+	s.ops = s.operations()
 	server := &rpc.Server{Name: s.cfg.Name, Ops: s.ops, Authenticate: s.authenticate, Ready: s.ready, Log: s.cfg.Log}
 	server.Channel = func(w http.ResponseWriter, r *http.Request) { s.openStream(server, w, r) }
 	server.Routes = map[string]http.HandlerFunc{

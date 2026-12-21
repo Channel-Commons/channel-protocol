@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path"
@@ -33,10 +34,11 @@ type Video struct {
 	Sound   bool    `json:"sound"`
 }
 
-// library reads videos from one folder. os.Root keeps every path inside it,
+// Library reads videos from one folder. os.Root keeps every path inside it,
 // including through links.
-type library struct {
+type Library struct {
 	root *os.Root
+	log  *slog.Logger
 	mu   sync.Mutex
 	seen map[string]known
 }
@@ -47,13 +49,14 @@ type known struct {
 	video *Video // nil if the file cannot be played
 }
 
-func openLibrary(folder string) (*library, error) {
+// OpenLibrary reads the videos in a folder.
+func OpenLibrary(folder string, log *slog.Logger) (*Library, error) {
 	root, err := os.OpenRoot(folder)
-	return &library{root: root, seen: map[string]known{}}, err
+	return &Library{root: root, log: log, seen: map[string]known{}}, err
 }
 
-// list examines new and changed files and forgets removed ones.
-func (l *library) list(ctx context.Context) ([]Video, error) {
+// List examines new and changed files and forgets removed ones.
+func (l *Library) List(ctx context.Context) ([]Video, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := map[string]known{}
@@ -102,9 +105,9 @@ func (l *library) list(ctx context.Context) ([]Video, error) {
 	return out, nil
 }
 
-// find accepts a path, or a title without regard to case.
-func (l *library) find(ctx context.Context, want string) (*Video, error) {
-	videos, err := l.list(ctx)
+// Find accepts a path, or a title without regard to case.
+func (l *Library) Find(ctx context.Context, want string) (*Video, error) {
+	videos, err := l.List(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +127,7 @@ func (l *library) find(ctx context.Context, want string) (*Video, error) {
 }
 
 // open returns a regular file. The path cannot lead out of the folder.
-func (l *library) open(name string) (*os.File, error) {
+func (l *Library) open(name string) (*os.File, error) {
 	f, err := l.root.Open(name)
 	if err != nil {
 		return nil, err
@@ -140,7 +143,7 @@ func (l *library) open(name string) (*os.File, error) {
 // neither a name nor a file's content can lead it elsewhere.
 var openFile = []string{"-protocol_whitelist", "fd", "-fd", "3", "-i", "fd:"}
 
-func (l *library) examine(ctx context.Context, name string) (*Video, error) {
+func (l *Library) examine(ctx context.Context, name string) (*Video, error) {
 	f, err := l.open(name)
 	if err != nil {
 		return nil, err

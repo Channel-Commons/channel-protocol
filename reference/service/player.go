@@ -1,9 +1,11 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"time"
 
 	"github.com/Channel-Commons/channel-protocol/reference/client"
@@ -77,14 +79,32 @@ func own[In, Out any](s *Service, name, channel, right string, readOnly bool, de
 	return op
 }
 
+// Operation is one that this package does not know. Make it with Own.
+type Operation func(*Service) (*rpc.Op, error)
+
+// Own defines an operation for Config.Operations. The service checks that the
+// caller has the right on the channel before it calls handle.
+func Own[In, Out any](name, channel, right string, readOnly bool, description string, handle func(context.Context, In) (Out, error)) Operation {
+	return func(s *Service) (*rpc.Op, error) {
+		if _, err := s.channel(channel); err != nil {
+			return nil, fmt.Errorf("operation %s: %w", name, err)
+		}
+		if right != protocol.Read && right != protocol.Write || !ownName.MatchString(name) {
+			return nil, fmt.Errorf("operation %q needs a name in lowercase letters, digits and underscores, and the right read or write", name)
+		}
+		return own(s, name, channel, right, readOnly, description, handle), nil
+	}
+}
+
+var ownName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
+
 func (s *Service) playerOps() []*rpc.Op {
 	p, channel := s.player()
 	if p == nil {
 		return nil
 	}
 	status := func(err error) (media.Status, error) {
-		now, _ := p.Now()
-		return now, err
+		return p.Now(), err
 	}
 	return []*rpc.Op{
 		own(s, "list_videos", channel, protocol.Read, true, "List the videos that can be played",
@@ -109,17 +129,21 @@ func (s *Service) playerOps() []*rpc.Op {
 	}
 }
 
-// follow announces every change on the player's text channels and remembers
-// the position.
-func (s *Service) follow(ctx context.Context, name string, p *media.Player) {
+// follow announces every change on the source's text channels and keeps what
+// it remembers.
+func (s *Service) follow(ctx context.Context, name string, r media.Reporter) {
 	remember := func() {
-		_, at := p.Now()
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.st.Positions[name] == at {
+		memory, err := json.Marshal(r.Report().Memory)
+		if err != nil {
+			s.cfg.Log.Error("source not remembered", "source", name, "error", err)
 			return
 		}
-		s.st.Positions[name] = at
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if bytes.Equal(s.st.Positions[name], memory) {
+			return
+		}
+		s.st.Positions[name] = memory
 		if err := s.save(); err != nil {
 			s.cfg.Log.Error("state not saved", "error", err)
 		}
@@ -135,17 +159,17 @@ func (s *Service) follow(ctx context.Context, name string, p *media.Player) {
 		case <-tick.C:
 			remember()
 			continue
-		case <-p.Changes():
+		case <-r.Changes():
 		}
 		remember()
-		now, _ := p.Now()
-		raw, _ := json.Marshal(now)
+		now := r.Report()
+		raw, _ := json.Marshal(now.Status)
 		if string(raw) == last {
 			continue
 		}
 		last = string(raw)
 		for _, c := range s.cfg.Channels {
-			if c.Stream != protocol.Text || c.Delivery != protocol.Broadcast || s.sources[c.Source] != media.Feed(p) {
+			if c.Stream != protocol.Text || c.Delivery != protocol.Broadcast || s.sources[c.Source] != media.Feed(r) {
 				continue
 			}
 			if _, err := s.send(c.Path, protocol.Item{ID: client.NewID(), Writer: s.cfg.Owner, MediaType: "application/json", Content: last,

@@ -1,6 +1,7 @@
 package media
 
 import (
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,9 +41,9 @@ func TestLibraryStaysInItsFolder(t *testing.T) {
 	check(os.WriteFile(filepath.Join(inside, "list.mp4"), []byte("ffconcat version 1.0\nfile "+secret+"\n"), 0o600))
 	check(os.WriteFile(filepath.Join(inside, "hls.mp4"), []byte("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nfile://"+secret+"\n#EXT-X-ENDLIST\n"), 0o600))
 
-	l, err := openLibrary(inside)
+	l, err := OpenLibrary(inside, slog.New(slog.DiscardHandler))
 	check(err)
-	got, err := l.list(t.Context())
+	got, err := l.List(t.Context())
 	check(err)
 	if len(got) != 2 || got[0].Video != "good.mp4" || got[1].Video != "sub/good.mp4" {
 		t.Fatalf("listed %+v", got)
@@ -52,15 +53,15 @@ func TestLibraryStaysInItsFolder(t *testing.T) {
 			f.Close()
 			t.Errorf("opened %s", name)
 		}
-		if _, err := l.find(t.Context(), name); err == nil {
+		if _, err := l.Find(t.Context(), name); err == nil {
 			t.Errorf("found %s", name)
 		}
 	}
-	if _, err := l.find(t.Context(), "good"); err == nil {
+	if _, err := l.Find(t.Context(), "good"); err == nil {
 		t.Error("a title that two videos share was accepted")
 	}
 	check(os.Remove(filepath.Join(inside, "good.mp4")))
-	if v, err := l.find(t.Context(), "Good"); err != nil || v.Video != "sub/good.mp4" {
+	if v, err := l.Find(t.Context(), "Good"); err != nil || v.Video != "sub/good.mp4" {
 		t.Errorf("found %v %v", v, err)
 	}
 }

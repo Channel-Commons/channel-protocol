@@ -79,6 +79,7 @@ public struct PlayerStatus: Codable, Sendable, Equatable {
     public let position: Double
     public let timeline: String?
     public let media_time: Double?
+    public let next: Video? // for a service that has a playlist
     public var playing: Bool { mode == "playing" }
 
     /// Whether the viewer has reached this change. It takes a moment to arrive.

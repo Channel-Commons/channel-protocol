@@ -86,6 +86,16 @@ struct WatchView: View {
                     if watcher.state == .live, !status.reached(at: watcher.time) {
                         ProgressView().controlSize(.small).help("The picture follows in a moment")
                     }
+                } else if let video = watcher.status?.video {
+                    Text(video.title).lineLimit(1)
+                }
+                if let next = watcher.status?.next {
+                    Text("Next: \(next.title)").font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                    if watcher.controls.contains("skip") {
+                        Button { watcher.skip() } label: { Image(systemName: "forward.end.fill") }
+                            .buttonStyle(.borderless).disabled(watcher.state != .live)
+                            .help("Next for everyone").accessibilityLabel("Next")
+                    }
                 }
                 if let problem = watcher.problem { Text(problem).font(.callout).foregroundStyle(.secondary).lineLimit(1).help(problem) }
                 Spacer()

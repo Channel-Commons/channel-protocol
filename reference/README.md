@@ -71,6 +71,17 @@ A source with a `folder` is a player. It adds the operations `list_videos`, `pla
 - The channel goes offline on `stop`, and after five minutes without viewers (`idle_seconds`). A viewer with access wakes it, except after `stop`. The position survives a restart.
 - Files that start with a dot, links that lead out of the folder and files that ffmpeg cannot read are left out.
 
+### Add a feed of your own
+
+A Go program that imports `service` can supply a feed and operations that this repository doesn't have, such as a playlist or a camera.
+
+- Write a `media.Program`, which returns the next picture and sound when asked. `media.NewStage` turns it into a feed: it encodes, stops when nobody has watched for a while, and calls `Open` again when a viewer returns. `Open` decides where that viewer comes in.
+- `media.OpenLibrary` lists and decodes the videos of a folder.
+- Pass the feed in `Config.Feeds` and name it as a channel's `source`. A feed that is a `media.Reporter` also has its changes announced and its memory kept.
+- Pass operations from `service.Own` in `Config.Operations`. The service checks the caller's right on the channel first.
+
+`tests/feeds_test.go` has a complete small example.
+
 A source with an `input` always plays one file or URL. `channel describe SERVICE` lists what a service adds.
 
 ## Let the network recognise people
@@ -103,7 +114,7 @@ apps/mac/build.sh
 open apps/mac/.local/Channel.app
 ```
 
-Enter the address of your network once. The app lists the channels that send video or sound and plays them with Apple's decoders. Where a service offers `play`, `pause`, `seek` and `list_videos` on a channel, it shows controls for them. Those act for everyone watching. Volume is yours alone. The picture follows a command after about two seconds.
+Enter the address of your network once. The app lists the channels that send video or sound and plays them with Apple's decoders. Where a service offers `play`, `pause`, `seek` and `list_videos` on a channel, it shows controls for them. If the status names a `next` video, it shows that, and a button where the service offers `skip`. Controls act for everyone watching. Volume is yours alone. The picture follows a command after about two seconds.
 
 The app has no key, asks for no password, and stores only the network's address, your last channel and the volume. `build.sh` signs it for this Mac only, unless you set `SIGN_AS`.
 
@@ -131,5 +142,5 @@ The parts without an interface are in the `ChannelKit` library, which also build
 - A lost key cannot be replaced, but a person that the network recognises does not need one. If a network root's state is deleted, its services refuse to use the new root until their state is deleted too.
 - An `input` must have picture and sound. All channels are encoded as H.264 and AAC.
 - If an `input` fails, it starts again from the beginning.
-- A service can have one player, and it shows one video to everyone.
+- A service can have one built-in player, and it shows one video to everyone.
 - Over MCP, `listen` returns all its items in one result, so a long call with large items can exceed a client's limit.
