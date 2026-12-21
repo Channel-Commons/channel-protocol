@@ -53,4 +53,11 @@ final class ClientTests: XCTestCase {
         XCTAssertFalse(try status("paused", at: 50, 110).continues(playing))
         XCTAssertTrue(try status("paused", at: 40, 110).continues(paused))
     }
+
+    func testReadsAQueue() throws {
+        let raw = #"[{"entry":"e1","title":"Tape","source":"Tapes","seconds":3725.4,"state":"ready","extra":1},{"entry":"e2","title":"New","seconds":0,"state":"checking"},{"entry":"e3","title":"Bad","seconds":0,"state":"failed","problem":"This file cannot be played"},{"entry":"e4","title":"Plain","seconds":61}]"#
+        let queue = try JSONDecoder().decode([QueueEntry].self, from: Data(raw.utf8))
+        XCTAssertEqual(queue.map(\.note), ["1:02:05 · Tapes", "Checking…", "This file cannot be played", "1:01"])
+        XCTAssertEqual(queue.map(\.ready), [true, false, false, true])
+    }
 }

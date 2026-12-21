@@ -15,6 +15,9 @@ public final class Watcher {
     public private(set) var state = State.connecting
     public private(set) var status: PlayerStatus?
     public private(set) var videos: [Video] = []
+    /// What plays, in order, if the service has a queue. The current one has the
+    /// id of the status's video.
+    public private(set) var queue: [QueueEntry] = []
     public private(set) var time: Double?
     /// Operations of the service on this channel that this person may use.
     public private(set) var controls: Set<String> = []
@@ -226,6 +229,7 @@ public final class Watcher {
         }
         note(try await client.call(service, "player_status", Empty()))
         await list()
+        await readQueue()
         let texts = d.service.channels.filter { $0.stream == "text" && $0.delivery == "broadcast" }
         try await withThrowingTaskGroup(of: Void.self) { group in
             for text in texts { group.addTask { try await self.listen(text) } }
@@ -260,8 +264,10 @@ public final class Watcher {
     private func note(_ new: PlayerStatus) {
         guard new != status else { return }
         if new.mode != status?.mode || new.video != status?.video { log?("\(new.mode) \(new.video?.title ?? "")") }
+        let changed = new.queue != status?.queue
         status = new
         problem = nil
+        if changed { Task { await readQueue() } }
         if new.state == "live" { awaited = .now }
     }
 
@@ -269,6 +275,18 @@ public final class Watcher {
         struct Found: Decodable, Sendable { let videos: [Video] }
         if controls.contains("list_videos"), let found: Found = try? await client.call(service, "list_videos", Empty()) { videos = found.videos }
     }
+
+    private func readQueue() async {
+        struct Found: Decodable, Sendable { let entries: [QueueEntry] }
+        guard controls.contains("show_queue") else { queue = []; return }
+        if let found: Found = try? await client.call(service, "show_queue", Empty()) { queue = found.entries }
+    }
+
+    private struct Chosen: Encodable, Sendable { let entry: String }
+
+    /// Plays something from the queue now, for everyone.
+    public func play(_ entry: QueueEntry) { command("play_entry", Chosen(entry: entry.entry)) }
+    public func remove(_ entry: QueueEntry) { command("remove_from_queue", Chosen(entry: entry.entry)) }
 
     private struct Play: Encodable, Sendable { var video: String?; var position: Double? }
 

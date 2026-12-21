@@ -22,9 +22,9 @@ func (l *Library) Decode(ctx context.Context, video *Video, at float64) (*Decode
 		return nil, protocol.Errorf(protocol.InvalidRequest, "%s is no longer there", video.Video)
 	}
 	defer f.Close()
-	dec, err := decode(f, video.Sound, min(at, max(0, video.Seconds-0.2)))
+	dec, err := decode(input{openFile, f}, video.Sound, min(at, max(0, video.Seconds-0.2)))
 	if err == nil {
-		err = dec.ready(ctx)
+		err = dec.ready(ctx, 10*time.Second)
 	}
 	if err != nil {
 		l.log.Warn("video not decoded", "video", video.Video, "error", err)
@@ -42,9 +42,9 @@ type Decoder struct {
 	err    error // valid once done is closed
 }
 
-func decode(f *os.File, sound bool, at float64) (*Decoder, error) {
+func decode(in input, sound bool, at float64) (*Decoder, error) {
 	ctx, cancel := context.WithCancel(context.Background())
-	args := append([]string{"-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "2", "-ss", fmt.Sprintf("%.3f", at)}, openFile...)
+	args := append([]string{"-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "2", "-ss", fmt.Sprintf("%.3f", at)}, in.args...)
 	args = append(args, "-map", "0:V:0", "-vf", fmt.Sprintf("scale=%[1]d:%[2]d:force_original_aspect_ratio=decrease:out_color_matrix=bt709:out_range=tv,"+
 		"pad=%[1]d:%[2]d:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=%[3]d:start_time=0,format=yuv420p", Width, Height, Rate), "-f", "rawvideo", "pipe:4")
 	n := 1
@@ -60,7 +60,7 @@ func decode(f *os.File, sound bool, at float64) (*Decoder, error) {
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	var stderr tail
 	cmd.Stderr = &stderr
-	cmd.ExtraFiles = append([]*os.File{f}, writers...)
+	cmd.ExtraFiles = append([]*os.File{in.file}, writers...)
 	err = cmd.Start()
 	closeAll(writers)
 	if err != nil {
@@ -137,7 +137,7 @@ func decode(f *os.File, sound bool, at float64) (*Decoder, error) {
 }
 
 // ready waits for the first picture.
-func (d *Decoder) ready(ctx context.Context) error {
+func (d *Decoder) ready(ctx context.Context, most time.Duration) error {
 	select {
 	case <-d.first:
 		return nil
@@ -151,9 +151,9 @@ func (d *Decoder) ready(ctx context.Context) error {
 	case <-ctx.Done():
 		d.Close()
 		return ctx.Err()
-	case <-time.After(10 * time.Second):
+	case <-time.After(most):
 		d.Close()
-		return errors.New("no picture after 10 seconds")
+		return fmt.Errorf("no picture after %s", most)
 	}
 }
 

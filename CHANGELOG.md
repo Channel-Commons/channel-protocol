@@ -14,6 +14,7 @@ There are no published Channel Protocol releases.
 - Added a player that shows files from a folder on request, as a test of channel state and service operations. Services with an `input` work as before.
 - Added recognition of people from their Tailscale device, sign-in for AI apps, and `call_service`. A network without a `-config` file keeps asking for keys. [Codex and Claude Code have controlled a film](docs/integrations/2026-12-21-controlled-film-on-tailscale.md) this way.
 - Added a [player for the Mac](reference/README.md#watch-on-a-mac).
+- Added videos at a web address for feeds of your own, and a queue in the player for the Mac where a service has one.
 - Added support for two draft revisions at once. Clients use the newest that both sides know.
 
 ### Protocol

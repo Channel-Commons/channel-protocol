@@ -76,7 +76,7 @@ A source with a `folder` is a player. It adds the operations `list_videos`, `pla
 A Go program that imports `service` can supply a feed and operations that this repository doesn't have, such as a playlist or a camera.
 
 - Write a `media.Program`, which returns the next picture and sound when asked. `media.NewStage` turns it into a feed: it encodes, stops when nobody has watched for a while, and calls `Open` again when a viewer returns. `Open` decides where that viewer comes in. Say which it is with `on_wake` on the channel. The service cannot check this for you.
-- `media.OpenLibrary` lists and decodes the videos of a folder.
+- `media.OpenLibrary` lists and decodes the videos of a folder. `media.Examine` and `media.Decode` do the same for a video at a web address.
 - Pass the feed in `Config.Feeds` and name it as a channel's `source`. A feed that is a `media.Reporter` also has its changes announced and its memory kept.
 - Pass operations from `service.Own` in `Config.Operations`. The service checks the caller's right on the channel first.
 
@@ -114,7 +114,7 @@ apps/mac/build.sh
 open apps/mac/.local/Channel.app
 ```
 
-Enter the address of your network once. The app lists the channels that send video or sound and plays them with Apple's decoders. Where a service offers `play`, `pause`, `seek` and `list_videos` on a channel, it shows controls for them. If the status names a `next` video, it shows that, and a button where the service offers `skip`. A channel with `on_wake` says what to expect after a break. Controls act for everyone watching. Volume is yours alone. The picture follows a command after about two seconds.
+Enter the address of your network once. The app lists the channels that send video or sound and plays them with Apple's decoders. Where a service offers `play`, `pause`, `seek` and `list_videos` on a channel, it shows controls for them. If the status names a `next` video, it shows that, and a button where the service offers `skip`. If the service offers `show_queue`, it lists the queue, and lets you choose and remove where the service offers `play_entry` and `remove_from_queue`. These names are a habit of these programs, not part of the protocol. A channel with `on_wake` says what to expect after a break. Controls act for everyone watching. Volume is yours alone. The picture follows a command after about two seconds.
 
 The app has no key, asks for no password, and stores only the network's address, your last channel and the volume. `build.sh` signs it for this Mac only, unless you set `SIGN_AS`.
 

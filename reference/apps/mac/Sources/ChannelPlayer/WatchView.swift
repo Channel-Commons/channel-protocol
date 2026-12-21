@@ -6,9 +6,20 @@ struct WatchView: View {
     let watcher: Watcher
     @AppStorage("volume") private var volume = 1.0
     @AppStorage("muted") private var muted = false
+    @AppStorage("queue") private var showsQueue = true
     @State private var awake: NSObjectProtocol?
 
     var body: some View {
+        HStack(spacing: 0) {
+            player
+            if watcher.controls.contains("show_queue"), showsQueue {
+                Divider()
+                QueueList(watcher: watcher).frame(width: 260)
+            }
+        }
+    }
+
+    private var player: some View {
         VStack(spacing: 0) {
             ZStack {
                 Color.black
@@ -97,8 +108,16 @@ struct WatchView: View {
                             .help("Next for everyone").accessibilityLabel("Next")
                     }
                 }
+                if watcher.status?.starting == true {
+                    ProgressView().controlSize(.small).help("Fetching it")
+                }
                 if let problem = watcher.problem { Text(problem).font(.callout).foregroundStyle(.secondary).lineLimit(1).help(problem) }
                 Spacer()
+                if watcher.controls.contains("show_queue") {
+                    Button { showsQueue.toggle() } label: { Image(systemName: "list.bullet") }
+                        .buttonStyle(.borderless).help(showsQueue ? "Hide the queue" : "Show the queue")
+                        .accessibilityLabel(showsQueue ? "Hide Queue" : "Show Queue")
+                }
                 Button { muted.toggle() } label: { Image(systemName: muted || volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill").frame(width: 22) }
                     .buttonStyle(.borderless).help("Only on this Mac").accessibilityLabel(muted ? "Unmute" : "Mute")
                 Slider(value: $volume, in: 0...1).frame(width: 90).controlSize(.small).accessibilityLabel("Volume")
@@ -107,6 +126,34 @@ struct WatchView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(.bar)
+    }
+}
+
+/// The queue of a service that keeps one. People with the right to control the
+/// channel can choose and remove, for everyone.
+struct QueueList: View {
+    let watcher: Watcher
+
+    var body: some View {
+        List(watcher.queue) { entry in
+            let current = watcher.status?.video?.id == entry.id
+            HStack(spacing: 8) {
+                Image(systemName: current ? "play.fill" : "circle.fill").font(.caption2).opacity(current ? 1 : 0).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.title).lineLimit(2).fontWeight(current ? .semibold : .regular)
+                    Text(entry.note).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .opacity(entry.ready ? 1 : 0.6)
+            .help(entry.problem ?? entry.title)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(current ? .isSelected : [])
+            .contextMenu {
+                if watcher.controls.contains("play_entry") { Button("Play Now for Everyone") { watcher.play(entry) }.disabled(!entry.ready || current) }
+                if watcher.controls.contains("remove_from_queue") { Button("Remove from Queue", role: .destructive) { watcher.remove(entry) } }
+            }
+        }
+        .overlay { if watcher.queue.isEmpty { Text("The queue is empty").foregroundStyle(.secondary) } }
     }
 }
 
@@ -150,10 +197,6 @@ struct SeekBar: View {
         .font(.callout.monospacedDigit())
     }
 
-    private func clock(_ s: Double) -> String {
-        let s = Int(s)
-        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
-    }
 }
 
 /// Hosts the layer that shows the stream.

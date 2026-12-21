@@ -151,9 +151,19 @@ func (l *Library) examine(ctx context.Context, name string) (*Video, error) {
 	defer f.Close()
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	return examine(ctx, name, input{openFile, f})
+}
+
+// input is where ffmpeg reads a video.
+type input struct {
+	args []string
+	file *os.File // passed on as number 3, or nil
+}
+
+func examine(ctx context.Context, name string, in input) (*Video, error) {
 	cmd := exec.CommandContext(ctx, "ffprobe", append([]string{"-v", "error", "-of", "json", "-show_entries",
-		"stream=codec_type,width,height:stream_disposition=attached_pic:format=duration"}, openFile...)...)
-	cmd.ExtraFiles = []*os.File{f}
+		"stream=codec_type,width,height:stream_disposition=attached_pic:format=duration"}, in.args...)...)
+	cmd.ExtraFiles = []*os.File{in.file}
 	raw, err := cmd.Output()
 	if err != nil {
 		return nil, err
