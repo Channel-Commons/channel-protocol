@@ -100,7 +100,7 @@ extension QueueEntry {
         switch state {
         case "checking": "Checking…"
         case "failed": problem ?? "Cannot be played"
-        default: [clock(seconds), source].compactMap(\.self).joined(separator: " · ")
+        default: [clock(seconds), source == title ? nil : source].compactMap(\.self).joined(separator: " · ")
         }
     }
 }
