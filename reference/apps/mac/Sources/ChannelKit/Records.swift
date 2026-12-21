@@ -71,6 +71,12 @@ public struct PlayerStatus: Codable, Sendable, Equatable {
         return shown >= media_time
     }
 
+    /// Whether this is what the earlier status leads to, with no command between.
+    public func continues(_ old: PlayerStatus) -> Bool {
+        guard state == old.state, mode == old.mode, video == old.video, timeline == old.timeline else { return false }
+        return abs(position - old.position(at: media_time)) < 0.5
+    }
+
     /// Where the video is when the viewer shows a time of the stream.
     public func position(at shown: Double?) -> Double {
         guard playing, let shown, let media_time else { return position }

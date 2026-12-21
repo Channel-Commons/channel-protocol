@@ -25,9 +25,9 @@ final class ClientTests: XCTestCase {
     }
 
     func testPositionFollowsThePicture() throws {
-        func status(_ mode: String) throws -> PlayerStatus {
+        func status(_ mode: String, at position: Int = 40, _ time: Int = 100) throws -> PlayerStatus {
             try JSONDecoder().decode(PlayerStatus.self, from: Data("""
-                {"state":"live","mode":"\(mode)","video":{"video":"a","title":"A","seconds":60},"position":40,"media_time":100}
+                {"state":"live","mode":"\(mode)","video":{"video":"a","title":"A","seconds":60},"position":\(position),"media_time":\(time)}
                 """.utf8))
         }
         let playing = try status("playing"), paused = try status("paused")
@@ -36,5 +36,9 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(playing.position(at: 105), 45)
         XCTAssertEqual(playing.position(at: 500), 60)
         XCTAssertEqual(paused.position(at: 105), 40)
+        XCTAssertTrue(try status("playing", at: 50, 110).continues(playing))
+        XCTAssertFalse(try status("playing", at: 20, 110).continues(playing))
+        XCTAssertFalse(try status("paused", at: 50, 110).continues(playing))
+        XCTAssertTrue(try status("paused", at: 40, 110).continues(paused))
     }
 }

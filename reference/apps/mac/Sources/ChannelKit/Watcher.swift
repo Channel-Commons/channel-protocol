@@ -27,6 +27,8 @@ public final class Watcher {
     @ObservationIgnored private let client: Client
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var receiving: Task<Void, Error>?
+    @ObservationIgnored private var commanding: Task<Void, Never>?
+    @ObservationIgnored private var following: Task<Void, Error>?
     @ObservationIgnored private var heard = ContinuousClock.now
     @ObservationIgnored private var awaited: ContinuousClock.Instant?
 
@@ -42,6 +44,7 @@ public final class Watcher {
     public func stop() {
         tasks.forEach { $0.cancel() }
         receiving?.cancel()
+        following?.cancel()
         tasks = []
         screen.reset(clear: true)
     }
@@ -57,7 +60,7 @@ public final class Watcher {
     private struct Place: Encodable, Sendable { let channel: String }
 
     private func watch() async {
-        var wait = 1.0
+        var wait = 1.0, lost = false
         while !Task.isCancelled {
             do {
                 let c: Connection = try await client.call(service, "connect", Place(channel: channel.path))
@@ -67,6 +70,8 @@ public final class Watcher {
                 if c.state == "offline" { set(.offline) } else if state != .live { set(.connecting) }
                 let bytes = try await client.open(service, c.url)
                 heard = .now
+                if lost { following?.cancel() } // its connection may be dead too, without any sign
+                lost = false
                 let task = Task { try await receive(bytes) }
                 receiving = task
                 try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
@@ -78,8 +83,14 @@ public final class Watcher {
                 }
                 if state != .offline { set(.interrupted("The stream ended")) }
             } catch is CancellationError {
-                if state == .live { wait = 1 }
                 if Task.isCancelled { return }
+                if state == .offline { // it may only have been a quiet connection
+                    lost = true
+                    screen.reset(clear: false)
+                    try? await Task.sleep(for: .milliseconds(200))
+                    continue
+                }
+                if state == .live { wait = 1 }
                 set(.interrupted("Nothing arrives"))
             } catch {
                 if Task.isCancelled { return }
@@ -93,6 +104,7 @@ public final class Watcher {
                 if state == .live { wait = 1 }
                 set(.interrupted(f.message))
             }
+            lost = true
             try? await Task.sleep(for: .seconds(wait))
             wait = min(wait * 2, 15)
             screen.reset(clear: false)
@@ -127,8 +139,18 @@ public final class Watcher {
                 log?(String(format: "state %@ time %.1f ahead %.2f stalls %d", "\(state)", screen.time ?? -1, screen.ahead, screen.stalls))
             }
             if screen.broken, state == .live { receiving?.cancel() }
-            guard state == .live else { continue }
             let quiet = seconds(heard)
+            if state == .offline {
+                // A working connection brings the picture when the channel is
+                // live, and wakes it unless someone stopped it. Otherwise the
+                // connection may be dead, so make a new one now and then.
+                let expected = status.map { $0.state == "live" || $0.mode != "stopped" } ?? false
+                if quiet > (expected ? 5 : 60) {
+                    heard = .now
+                    receiving?.cancel()
+                }
+            }
+            guard state == .live else { continue }
             if quiet > 2, status?.state == "offline" {
                 set(.offline)
             } else if quiet > 10 {
@@ -156,23 +178,48 @@ public final class Watcher {
     // MARK: Control
 
     /// Keeps the status current. A text channel of the same service may
-    /// announce changes. Without one, it asks now and then.
+    /// announce changes.
     private func follow() async {
         while !Task.isCancelled {
+            let task = Task { try await subscribe() }
+            following = task
             do {
-                let d = try await client.describe(service.url, again: true)
-                controls = Set(d.operations.filter { $0.channel == channel.path }.map(\.name))
-                guard controls.contains("player_status") else { return }
-                note(try await client.call(service, "player_status", Empty()))
-                await list()
-                let texts = d.service.channels.filter { $0.stream == "text" && $0.delivery == "broadcast" }
-                if texts.isEmpty { try await Task.sleep(for: .seconds(3)) }
-                try await withThrowingTaskGroup(of: Void.self) { group in
-                    for text in texts { group.addTask { try await self.listen(text) } }
-                    try await group.waitForAll()
-                }
+                try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+                if controls.isEmpty { return }
+            } catch is CancellationError {
+                continue
             } catch { problem = problem ?? (error as? Failure)?.message }
             try? await Task.sleep(for: .seconds(2))
+        }
+    }
+
+    private func subscribe() async throws {
+        let d = try await client.describe(service.url, again: true)
+        controls = Set(d.operations.filter { $0.channel == channel.path }.map(\.name))
+        guard controls.contains("player_status") else {
+            controls = []
+            return
+        }
+        note(try await client.call(service, "player_status", Empty()))
+        await list()
+        let texts = d.service.channels.filter { $0.stream == "text" && $0.delivery == "broadcast" }
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for text in texts { group.addTask { try await self.listen(text) } }
+            group.addTask { try await self.compare(every: texts.isEmpty ? 3 : 10) }
+            try await group.next() // when one ends, start all again
+            group.cancelAll()
+        }
+    }
+
+    /// Asks now and then, because a connection can die without any sign.
+    private func compare(every seconds: Int) async throws {
+        while true {
+            try await Task.sleep(for: .seconds(seconds))
+            let now: PlayerStatus = try await client.call(service, "player_status", Empty())
+            guard let status, !now.continues(status) else { continue }
+            log?("a change was not announced")
+            note(now)
+            return
         }
     }
 
@@ -212,7 +259,9 @@ public final class Watcher {
     public var position: Double { status?.position(at: time) ?? 0 }
 
     private func command<In: Encodable & Sendable>(_ name: String, _ input: In) {
-        Task {
+        let before = commanding
+        commanding = Task {
+            await before?.value // keep the order in which they were given
             do { note(try await client.call(service, name, input)) }
             catch { problem = (error as? Failure)?.message ?? error.localizedDescription }
         }
