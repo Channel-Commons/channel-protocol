@@ -21,3 +21,13 @@ The second command runs the checker against temporary copies and reports each ca
 ## What the check covers
 
 Use inline relative Markdown links for local references and simple, unique headings for anchors. The offline checker covers that convention, proposal structure, form keys and workflow safeguards. It skips fenced examples and web links. It cannot assess the truth of a decision, render GitHub UI, fully parse arbitrary Markdown or establish that two providers interoperate. Always inspect substantive changes.
+
+## Foundation review on 2026-12-21
+
+Local checks passed on a fresh clone of `b7bc9b6` with Ruby 4.0.7. The checkout contained 20 Markdown documents and no protocol proposals. The 27 rehearsal cases passed, including malformed YAML, duplicate IDs, missing evidence, broken links, invalid dates and workflow permission failures. The workflow passed actionlint 1.7.12.
+
+In a separate disposable checkout, a local proposal progressed from draft through a simulated decision to linked evidence. A second checkout showed the rejected alternative, its rationale and no associated release. The release exercise recovered the baseline from a commit reference and distinguished a spelling correction from a change that required migration. No real decision, implementation result or release was created.
+
+The exercise exposed a manual check. A valid link can still describe an accepted proposal as a draft. Compare labels, evidence and next steps against the linked records during review.
+
+The external references responded to HTTP requests, with the issue chooser redirecting to sign-in. This does not verify template visibility. Hosted runs, settings, reporting and terms remain on the [publication checklist](publication.md).

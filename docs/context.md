@@ -20,6 +20,6 @@
 
 ## Pass work to the next person
 
-When a change moves a decision forward, update this page in the same pull request. Replace stale status, point to the source and state the next unresolved question. Keep detailed arguments in the proposal and measurements in the evidence record. Use Git history for older states.
+When a change moves a decision forward, update this page in the same pull request. Prefer stable titles as link labels. Compare each status and next action with the linked record. Keep detailed arguments in the proposal and measurements in the evidence record. Use Git history for older states.
 
 A reader should be able to follow a claim from here to a decision, the affected revision and the evidence behind it. If evidence is missing, state what needs testing. Do not treat a planned integration as a successful one.
