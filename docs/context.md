@@ -1,6 +1,6 @@
 # Current project context
 
-**Next action.** Neal decides on the three [proposals](../proposals/README.md) in review: identification, channel state and service operations. They are built and [tested with an AI app](integrations/2026-12-21-controlled-film-on-tailscale.md). Later, someone outside the project builds a client from the [draft](../spec/draft/README.md) alone. The [reference implementation](../reference/README.md) passes the [conformance cases](../spec/conformance/README.md) on one machine.
+**Next action.** Someone outside the project builds a client from the [draft](../spec/draft/README.md) alone. The [reference implementation](../reference/README.md) passes the [conformance cases](../spec/conformance/README.md) on one machine.
 
 ## What is settled
 
@@ -12,7 +12,7 @@
 
 | Question | Authoritative record | Current position |
 | --- | --- | --- |
-| Which problem and roles are in scope? | [Proposals](../proposals/README.md) | Four proposals accepted and three in review. The example is a hypothesis |
+| Which problem and roles are in scope? | [Proposals](../proposals/README.md) | Seven proposals accepted. The example is a hypothesis |
 | Which rules apply? | [Specification area](../spec/README.md) | Unreleased draft, revision `draft-2026-12-21.2` |
 | Which version can a provider implement? | [Release history](../CHANGELOG.md) | None |
 | What works between providers? | [Integration evidence](integrations/README.md) | Two trials. An independent AI app controlled a film. One implementation held every other role |

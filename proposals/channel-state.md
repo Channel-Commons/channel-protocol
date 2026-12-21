@@ -1,6 +1,6 @@
 ---
 id: channel-state
-status: in-review
+status: accepted
 ---
 
 # Live and offline channels
@@ -44,9 +44,11 @@ The [conformance cases](../spec/conformance/README.md#channel-state) cover wakin
 
 ## Review
 
-Pending. Neal described the offline state on 2026-12-21 and left the trigger to each service.
+Neal described the offline state on 2026-12-21 and left the trigger to each service. No objections recorded.
 
 ## Decision
+
+2026-12-21. Neal Riley accepted this proposal, after it was built and [tried with two AI apps](../docs/integrations/2026-12-21-controlled-film-on-tailscale.md). No reasons beyond the case made above were recorded. No dissent was raised, and nobody outside the project has reviewed the design. It changes one rule of [delivery](delivery.md). The rest of that decision stands.
 
 ## Follow-up
 

@@ -1,6 +1,6 @@
 ---
 id: identification
-status: in-review
+status: accepted
 ---
 
 # How a network recognises people
@@ -44,9 +44,11 @@ The [conformance cases](../spec/conformance/README.md#identification) cover an u
 
 ## Review
 
-Pending. Neal asked on 2026-12-21 that identification be left to each network, and that a stream need authentication to start. Open question: should an identity be able to give an app fewer channels than it has itself?
+Neal asked on 2026-12-21 that identification be left to each network, and that a stream need authentication to start. No objections recorded. Open question: should an identity be able to give an app fewer channels than it has itself?
 
 ## Decision
+
+2026-12-21. Neal Riley accepted this proposal, after it was built and [tried with two AI apps](../docs/integrations/2026-12-21-controlled-film-on-tailscale.md). No reasons beyond the case made above were recorded. No dissent was raised, and nobody outside the project has reviewed the design. It replaces the part of [identity and access](identity-and-access.md) that requires a key from every person. The rest of that decision stands. The open question above remains.
 
 ## Follow-up
 

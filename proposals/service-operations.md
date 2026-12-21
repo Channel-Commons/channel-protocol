@@ -1,6 +1,6 @@
 ---
 id: service-operations
-status: in-review
+status: accepted
 ---
 
 # Operations that a service adds
@@ -44,9 +44,11 @@ The [conformance cases](../spec/conformance/README.md#service-operations) compar
 
 ## Review
 
-Pending. Neal asked on 2026-12-21 for a stream that an AI app can control through the network. Open question: should operations be able to report progress?
+Neal asked on 2026-12-21 for a stream that an AI app can control through the network. No objections recorded. Open question: should operations be able to report progress?
 
 ## Decision
+
+2026-12-21. Neal Riley accepted this proposal, after it was built and [tried with two AI apps](../docs/integrations/2026-12-21-controlled-film-on-tailscale.md). No reasons beyond the case made above were recorded. No dissent was raised, and nobody outside the project has reviewed the design. The open question above remains.
 
 ## Follow-up
 
