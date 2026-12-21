@@ -1,0 +1,94 @@
+# Worked examples
+
+Informative examples for the [unreleased draft](../draft/README.md). Names and values are invented, and `…` marks shortened values.
+
+## Register an identity
+
+Ben creates a key and writes to the root with a proof. He has no identity yet.
+
+```http
+POST /v1/queue/items HTTP/1.1
+Host: example.net
+Authorization: Bearer <channel-proof>
+
+{"channel": "/", "id": "m-1", "content": "{\"type\":\"identity.register\",\"body\":{\"id\":\"ben\"}}"}
+```
+
+He pulls the reply with the same key and acknowledges it.
+
+```json
+{"item": {"id": "r-…", "sequence": 8, "content": "{\"in_reply_to\":\"m-1\",\"ok\":true,\"identity\":{\"id\":\"ben\"}}"}, "lease": "l-…"}
+```
+
+**Failure.** If `ben` is taken by another key, the reply has `"ok": false` and the code `conflict`. Nothing is registered. Another applicant who pulls at the same moment receives no item.
+
+## Register a service
+
+The owner reads `describe` from the unregistered service, which shows its proposed channels and a consent naming `ana`. Ana sends `service.register` with that consent. The reply holds the full record.
+
+```json
+{"in_reply_to": "m-2", "ok": true, "service": {"name": "helpdesk", "address": "helpdesk.example.net", "owner": "ana", "status": "online", "channels": [
+  {"path": "/questions", "address": "helpdesk.example.net/questions", "delivery": "queue", "stream": "text", "queue_mode": "remove"},
+  {"path": "/answers", "address": "helpdesk.example.net/answers", "delivery": "broadcast", "stream": "text"}]}}
+```
+
+**Failure.** Ben sends the same message. The consent names `ana`, so the reply is `access_denied`. A sender with no identity gets the same code.
+
+## Look up a service
+
+`GET /v1/services?q=questions` returns `helpdesk`, because search covers channels too.
+
+**Failure.** `GET /v1/services/missing` is `not_found`. The same request with a token from another network is `unauthenticated`.
+
+## Ask for access
+
+```http
+POST /v1/access HTTP/1.1
+Host: helpdesk.example.net
+
+{"channel": "/answers", "right": "read"}
+```
+
+```json
+{"grant": {"identity": "ben", "channel": "/answers", "right": "read", "status": "granted"}}
+```
+
+Through MCP, Ben calls the tool `request_access` with the same input and gets the same object. He can also ask the root and add `"service": "helpdesk"`.
+
+**Failure.** Ben asks for `read` on `/questions`. The service does not offer that to others, and the status is `refused`. This is a successful request with a negative answer. Pulling from `/questions` anyway is `access_denied`.
+
+## Write, inspect, pull and consume
+
+1. Ben calls `write_item` with `{"channel": "/questions", "id": "q-1", "content": "What is a channel?"}`.
+2. Ana calls `inspect_queue`. It shows `q-1` as `available`. She calls it again and nothing has changed.
+3. Ana calls `pull_item` and receives the content with a lease.
+4. Ana calls `ack_item` with that lease. The queue is empty.
+
+**Failure.** Ana's connection drops after step 3. The item shows as `leased`, then as `available` when the lease ends. Her next pull returns it again. An acknowledgement with the old lease is `conflict`.
+
+## Follow a broadcast
+
+Ben opens the URL from `connect`. Ana publishes an answer.
+
+```text
+id: 4
+data: {"id":"a-1","sequence":4,"writer":"ana","content":"A place to send or receive one kind of stream."}
+```
+
+Items 1 to 3 were sent before Ben joined, so he does not receive them.
+
+**Failure.** Ana withdraws Ben's grant. His stream ends, and opening it again is `access_denied`.
+
+## Play a film's sound only
+
+`connect` with `{"channel": "/film", "parts": "audio"}` returns:
+
+```json
+{"url": "https://cinema.example.net/film?parts=audio", "transport": "http-fmp4", "media_type": "audio/mp4", "parts": ["audio"], "timeline": {"id": "t-…", "epoch": "2026-12-21T12:00:00Z"}}
+```
+
+**Failure.** `"parts": "text"` is `invalid_request`. If the film's source is down, the answer is `unavailable`.
+
+## Malformed input and an unavailable service
+
+`{"channel": "/questions", "contnet": "typo"}` is `invalid_request` and names the unknown field. Nothing is written. If `helpdesk` has stopped, asking the root to forward an access request is `unavailable`. The service still appears in search, and turns `stale` after 90 seconds.

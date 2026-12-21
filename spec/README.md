@@ -1,6 +1,6 @@
 # Writing the Channel Protocol specification
 
-This directory contains authoring guidance. **There is no normative Channel Protocol specification yet.** A normative statement tells implementers what they must do to conform. An informative section helps the reader understand why or how.
+This directory contains authoring guidance and an [unreleased draft](draft/README.md). **There is no published Channel Protocol specification yet.** A normative statement tells implementers what they must do to conform. An informative section helps the reader understand why or how.
 
 ## Start from an observable interaction
 

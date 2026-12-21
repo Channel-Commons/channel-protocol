@@ -1,0 +1,34 @@
+# Channel Protocol draft
+
+**Revision `draft-2026-12-21`. Unreleased and not accepted.** The linked proposals are in review. Nothing here is a published requirement. Identify a trial by the Git commit it used.
+
+The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be interpreted as described in BCP 14, [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119.html) and [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174.html), when they appear in capitals.
+
+## Contents
+
+| Part | Covers | Proposal |
+| --- | --- | --- |
+| [Records](records.md) | Identities, services, channels, addresses and errors | [First exchange](../../proposals/first-exchange.md), [stream types](../../proposals/stream-types.md) |
+| [Operations](operations.md) | Every operation, with its REST and MCP form | [First exchange](../../proposals/first-exchange.md) |
+| [Identity and access](identity-and-access.md) | Registration, proofs, tokens, ownership and grants | [Identity and access](../../proposals/identity-and-access.md) |
+| [Delivery](delivery.md) | Queues, broadcasts and media | [Delivery](../../proposals/delivery.md) |
+
+[Worked examples](../examples/README.md) are informative. [Conformance cases](../conformance/README.md) check the rules.
+
+## Scope
+
+A **network** contains identities, services and channels. None of them has standing in another network. An **identity** is a participant. A **service** has one owning identity and offers **channels**. A **client** acts for an identity.
+
+Out of scope are links between networks, categories of identity, roles beyond owner, public access without an identity, storage, search ranking and web interfaces.
+
+## Roles
+
+An implementation can claim one or more roles.
+
+- **Network root.** Runs the administration service: registration, tokens, lookup and forwarding of access requests.
+- **Service.** Describes itself, decides access and delivers its channels.
+- **Client.** Registers, finds services, gets access and uses channels.
+
+## Revisions
+
+A client MAY send the header `Channel-Revision`. If the service does not support that revision, it MUST answer `unsupported_revision` and list the revisions it supports. Without the header, the service uses its newest revision. `describe` lists supported revisions.

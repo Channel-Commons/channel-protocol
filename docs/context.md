@@ -1,6 +1,6 @@
 # Current project context
 
-**Next action.** Capture the first problem Channel Protocol should solve. Describe the participants in one example, the limit of their current approach and the result they need. Follow [start an idea](../CONTRIBUTING.md#start-an-idea). No GitHub issue is needed to work locally.
+**Next action.** Build a reference implementation of the [draft](../spec/draft/README.md) and run its [conformance cases](../spec/conformance/README.md). Neal has not yet accepted the four proposals behind it.
 
 ## What is settled
 
@@ -12,8 +12,8 @@
 
 | Question | Authoritative record | Current position |
 | --- | --- | --- |
-| Which problem and roles are in scope? | [Proposals](../proposals/README.md) | Awaiting the first example |
-| Which rules apply? | [Specification area](../spec/README.md) | Authoring guidance only |
+| Which problem and roles are in scope? | [Proposals](../proposals/README.md) | Four proposals in review. The example is a hypothesis |
+| Which rules apply? | [Specification area](../spec/README.md) | Unreleased draft, revision `draft-2026-12-21` |
 | Which version can a provider implement? | [Release history](../CHANGELOG.md) | None |
 | What works between providers? | [Integration evidence](integrations/README.md) | No results recorded |
 | What remains before external patches? | [Publication checklist](maintainers/publication.md) | Terms, private contact and live checks pending |

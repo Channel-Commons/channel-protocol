@@ -1,0 +1,60 @@
+# Delivery
+
+Unreleased draft. See the [draft index](README.md) for status and conventions.
+
+## Queue
+
+Items have a `sequence` that increases in the order the service accepted them.
+
+`inspect_queue` returns each item's `id`, `sequence`, `writer`, `media_type`, `size`, `written_at` and whether it is `available` or `leased`. It MUST NOT change the queue or return content.
+
+`pull_item` returns the first available item with a `lease` and `lease_expires_at`, or no item. `ack_item` takes the lease and consumes the item. The lease lasts 30 seconds unless the reader asks for 1 to 300 through `lease_seconds`.
+
+| Mode | Readers | Acknowledging |
+| --- | --- | --- |
+| `remove` | Compete. A leased item is skipped by others | Removes the item from the queue |
+| `retain` | Independent. Each starts at the first item | Moves that reader on. The item stays |
+
+An unacknowledged item MUST become available again at its original position when its lease ends. Delivery is at least once. Strict order holds for one reader that acknowledges each item before pulling the next. With competing readers, a returned item can arrive after later ones.
+
+Acknowledging a lease that ended and was not renewed is `conflict`. The reader should expect the item to be delivered again.
+
+### Lost replies
+
+In `retain` mode, a reader that pulls again before acknowledging receives the same item with a new lease. In `remove` mode, a second pull leases the next item. An item whose reply was lost returns when its lease ends.
+
+### Clips
+
+An item holds text in `content`, or bytes in `content_base64` with a `media_type`. When a reader pulls an item that holds bytes, the result has a `url` instead. The URL works for that identity while the lease lasts. A service MAY also give a `stream_url` that sends the clip at playing speed. Neither transfer consumes the item. Only `ack_item` does.
+
+## Broadcast
+
+A broadcast runs whether or not anyone listens. A listener receives items sent after it joined and MUST NOT expect earlier ones. A listener that reconnects joins again in the same way.
+
+A listener MUST NOT slow the sender. A service MUST disconnect a listener that falls too far behind, and chooses the limit.
+
+`connect` returns:
+
+| Field | Meaning |
+| --- | --- |
+| `url` | Where to open the stream, directly at the service |
+| `transport` | `sse` for text, `http-fmp4` for media |
+| `media_type` | What the stream contains |
+| `parts` | For media, the parts that will be sent |
+| `timeline` | For media, the shared timeline, described below |
+
+A client that does not support the transport MUST NOT open the URL. Opening it needs the same bearer token as other requests.
+
+### Text
+
+`sse` is a `text/event-stream`. Each event has the item's `sequence` as `id` and the item as JSON data. A gap in `sequence` means items were missed. `sequence` restarts only if the service says so in `describe`.
+
+### Media
+
+`http-fmp4` is one HTTP response containing fragmented MP4. It begins with the initialization section and then the next fragment that can be decoded without earlier ones. It continues until the listener leaves, access ends or the source fails. If the source is not running, `connect` and opening the URL give `unavailable`.
+
+`parts` selects from what the channel carries. For `audiovideo` it can be `video`, `audio` or both, separated by a comma. The default is everything. The service MUST send only the selected parts. Asking for a part that the channel does not carry is `invalid_request`.
+
+### Timelines
+
+A `timeline` has an `id` and an `epoch`, the wall-clock time at which media time was zero. Channels with the same timeline `id` were cut from one source, and equal media times belong together. A text item that belongs to a timeline carries `timeline` and `media_time` in seconds. A new `id` means the source restarted, and earlier positions no longer apply.

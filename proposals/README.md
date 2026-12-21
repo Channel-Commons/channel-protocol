@@ -2,7 +2,12 @@
 
 ## Index
 
-No proposals yet. Add a Markdown link here for each new proposal. Use its title and a link relative to this directory. Keep closed records visible. Each file owns its status and decision, so the index need not repeat either.
+- [First exchange on a network](first-exchange.md)
+- [Channel stream types](stream-types.md)
+- [Identity, ownership and access](identity-and-access.md)
+- [Queue and broadcast delivery](delivery.md)
+
+Add a Markdown link here for each new proposal. Use its title and a link relative to this directory. Keep closed records visible. Each file owns its status and decision, so the index need not repeat either.
 
 ## Write a proposal
 
