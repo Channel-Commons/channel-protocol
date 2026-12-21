@@ -66,6 +66,19 @@ Role: service. Rules: [queue](../draft/delivery.md#queue), [broadcast](../draft/
 | BRD-4 | One listener stops reading | The sender and other listeners are not delayed |
 | DEMO-1 | The [first exchange](../../proposals/first-exchange.md#example), from an empty network | `ben` and `cal` receive the answer. `cal` cannot read questions |
 
+## Channel state
+
+Role: service. Rules: [channel state](../draft/delivery.md#channel-state).
+
+| Case | Steps | Expected |
+| --- | --- | --- |
+| STA-1 | `connect` to a live channel | `live`, with a timeline |
+| STA-2 | `connect` to a channel that was stopped on purpose | `offline`, without a timeline or an error |
+| STA-3 | Open the offline channel, wait, then start it | No data, then a stream that decodes from the start |
+| STA-4 | Take the channel offline while `ben` watches | His stream ends. Opening it again waits |
+| STA-5 | Leave an on-demand channel idle, then connect with access | It wakes and plays |
+| STA-6 | Connect to the same idle channel without access, and with no credential | `access_denied` and `unauthenticated`. It stays offline |
+
 ## Media
 
 Role: service. Rules: [media](../draft/delivery.md#media), [timelines](../draft/delivery.md#timelines), [clips](../draft/delivery.md#clips).
@@ -77,7 +90,37 @@ Role: service. Rules: [media](../draft/delivery.md#media), [timelines](../draft/
 | MED-3 | Join twice, some seconds apart | The second starts later on the timeline |
 | MED-4 | Open separate `video`, `audio` and caption channels | One timeline `id`. Captions match media time |
 | MED-5 | Withdraw access during playback | The stream ends within 5 seconds |
-| MED-6 | Stop the source | `unavailable`, then recovery with a new timeline |
+| MED-6 | Make the source fail | `unavailable`, then recovery with a new timeline |
 | MED-7 | Pull a clip, break the transfer, and do not acknowledge | The item is delivered again |
 | MED-8 | Pull a clip by download and by stream, then acknowledge | Both transfers work. Only acknowledging consumes it |
 | MED-9 | Withdraw access from a listener that reads slowly, and during a clip | Both transfers end within 5 seconds |
+
+## Service operations
+
+Roles: service and network root. Rules: [a service's own operations](../draft/operations.md#a-services-own-operations). Each case runs directly and through `call_service`, with the same outcome.
+
+| Case | Steps | Expected |
+| --- | --- | --- |
+| OPS-1 | Read `describe` | Each operation has its input, channel, right and `read_only` |
+| OPS-2 | The owner controls a channel that `ben` is watching | The effect shows in his stream, which never breaks |
+| OPS-3 | `ben` has `read` only and calls an operation that needs `write` | `access_denied`. Nothing changes |
+| OPS-4 | `ben` calls one that needs `read`, before and after a grant | `access_denied`, then a result |
+| OPS-5 | Send an unknown field, then a value out of range | `invalid_request` twice |
+| OPS-6 | Ask the root to forward `decide_access`, `pull_item` and an unknown name | `not_found` each time. The service receives nothing |
+| OPS-7 | Forward to a stopped service | `unavailable` |
+
+## Identification
+
+Roles: network root and service. Rules: [identification](../draft/identity-and-access.md#identification), [apps](../draft/identity-and-access.md#apps). Cases that need a way the network does not offer do not apply.
+
+| Case | Steps | Expected |
+| --- | --- | --- |
+| SGN-1 | `issue_token` from a recognised connection, without a credential | A token for that identity |
+| SGN-2 | The same from an unknown device, and from a page of another site | `unauthenticated` both times |
+| SGN-3 | Any other operation from a recognised connection without a credential | `unauthenticated` |
+| SGN-4 | An app signs in and calls an operation through the root | It succeeds. The service sees the identity and the app |
+| SGN-5 | The app calls `decide_access`, and sends a registration message | `access_denied` both times |
+| SGN-6 | The app uses its token for the root at a service | `unauthenticated` |
+| SGN-7 | Sign in with a changed return address, a wrong verifier, or a code used twice | Refused each time. A reused code also ends the first sign-in |
+| SGN-8 | Renew twice with the same renewal token | The second attempt fails and ends the app's sign-in |
+| SGN-9 | Remove the app, then renew | Refused |

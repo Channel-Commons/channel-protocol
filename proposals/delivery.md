@@ -52,3 +52,5 @@ No objections recorded. Open question: should a reader be able to return an item
 
 - [Delivery draft](../spec/draft/delivery.md)
 - [Trial between two machines](../docs/integrations/2026-12-21-film-broadcast-on-tailscale.md)
+- 2026-12-21, answer to the open question. Nothing is added. If a reader fails, its lease ends and the item is available again. A reader that is running but cannot handle an item leaves others waiting for the rest of the lease, 30 seconds by default. Handing it back early would save that wait, and every service would have to implement it. No service here has readers that compete. Reopen this when one does. Sending a result back is separate: write a new item that names the original, as registration replies do
+- [Channel state](channel-state.md) proposes a change to the rule that a broadcast always runs

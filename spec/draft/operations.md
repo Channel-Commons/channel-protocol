@@ -35,15 +35,36 @@ The root offers `describe`, the four queue operations on its channel `/`, and th
 
 | Operation | REST | Needs | Purpose |
 | --- | --- | --- | --- |
-| `issue_token` | `POST /v1/tokens` | Proof | Token for one service |
+| `issue_token` | `POST /v1/tokens` | Proof, or a [recognised connection](identity-and-access.md#identification) | Token for one service |
 | `search` | `GET /v1/services` | Identity or service key | Services and channels matching `q`, or all |
 | `get_service` | `GET /v1/services/{name}` | Identity or service key | One service record |
 | `request_access` | `POST /v1/access` | Identity | Forward to `service` |
 | `connect` | `POST /v1/connections` | Identity | Forward to `service` |
+| `call_service` | `POST /v1/calls` | Identity | Forward one of the service's own operations |
 
 A forwarded request MUST have the outcome of the same request sent directly. If the target cannot be reached, the root MUST answer `unavailable`. The root MUST NOT carry the content of another service's channels.
 
 A listing gives no access. The root MUST list every registered service and channel to every identity unless the network documents a narrower rule.
+
+## A service's own operations
+
+A service MAY offer operations that this draft does not define. It MUST list each one in `describe`, among its `operations`, with these fields.
+
+| Field | Meaning |
+| --- | --- |
+| `name` | 1 to 40 lowercase letters, digits and underscores, starting with a letter. It MUST NOT be a name from the tables above |
+| `description` | What it does, for people and AI apps |
+| `method`, `path` | `POST` and `/v1/operations/` followed by the name |
+| `input` | JSON Schema of the input object |
+| `channel` | Path of the channel it acts on |
+| `right` | `read` or `write`, the right it needs on that channel |
+| `read_only` | `true` if it changes nothing |
+
+Every other rule for operations applies, including both interfaces, unknown input fields, errors and [grants](identity-and-access.md#grants). `write` on a broadcast channel covers operations that control what it sends.
+
+Through `call_service`, a client gives `service`, `operation` and an `input` object. The root MUST forward only operations that carry a `right` in the service's description, and MUST answer `not_found` for others. The result or error is the service's own. A root MAY also present each operation as an MCP tool of its own, named after the service and the operation.
+
+A client SHOULD ask the person before calling an operation that is not `read_only`.
 
 ## Registration messages
 

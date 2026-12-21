@@ -84,10 +84,37 @@ Items 1 to 3 were sent before Ben joined, so he does not receive them.
 `connect` with `{"channel": "/film", "parts": "audio"}` returns:
 
 ```json
-{"url": "https://cinema.example.net/film?parts=audio", "transport": "http-fmp4", "media_type": "audio/mp4", "parts": ["audio"], "timeline": {"id": "t-…", "epoch": "2026-12-21T12:00:00Z"}}
+{"url": "https://cinema.example.net/film?parts=audio", "transport": "http-fmp4", "media_type": "audio/mp4", "parts": ["audio"], "state": "live", "timeline": {"id": "t-…", "epoch": "2026-12-21T12:00:00Z"}}
 ```
 
 **Failure.** `"parts": "text"` is `invalid_request`. If the film's source is down, the answer is `unavailable`.
+
+## Open a channel that is offline
+
+Ana stopped the film. Ben's `connect` succeeds with `"state": "offline"` and no `timeline`. He opens the URL and gets a `200` response with no data. When Ana plays the film again, data arrives on the same response.
+
+**Failure.** Cal has no access. He gets `access_denied`, and the channel stays offline.
+
+## Control a film through the network
+
+The cinema lists its operation `play` in `describe`.
+
+```json
+{"name": "play", "method": "POST", "path": "/v1/operations/play", "channel": "/film", "right": "write", "read_only": false, "input": {"type": "object", "properties": {"video": {"type": "string"}}}}
+```
+
+An app that is signed in to the network as Ana calls it there.
+
+```http
+POST /v1/calls HTTP/1.1
+Host: example.net
+
+{"service": "cinema", "operation": "play", "input": {"video": "sintel.mp4"}}
+```
+
+The network issues a new token for the cinema and forwards the call. The answer is the cinema's own.
+
+**Failure.** An app acting for Ben, who can only watch, gets `access_denied`. An app acting for Ana that asks for `decide_access` gets `not_found` from `call_service`, and `access_denied` from the cinema.
 
 ## Malformed input and an unavailable service
 

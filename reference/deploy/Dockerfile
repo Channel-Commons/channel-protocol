@@ -11,6 +11,5 @@ FROM alpine:3.23
 RUN apk add --no-cache ca-certificates ffmpeg && adduser -D -u 10001 channel
 COPY --from=build /out/channel-network /out/channel-service /usr/local/bin/
 COPY --from=build --chown=channel:channel /out/state /state
-COPY deploy/jarvis.json /etc/channel/jarvis.json
 USER channel
 VOLUME /state

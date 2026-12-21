@@ -1,6 +1,6 @@
 # Reference implementation
 
-A network root, a service and a command-line client for the [unreleased draft](../spec/draft/README.md). It exists to test the draft. It is not a product, and it has no license yet.
+A network root, a service and a command-line client for the [unreleased draft](../spec/draft/README.md), revision `draft-2026-12-21`. The changes in `draft-2026-12-21.2` are not built yet. It exists to test the draft. It is not a product, and it has no license yet.
 
 You need Go 1.27 or newer. Media also needs `ffmpeg`, and watching needs `ffplay`, which comes with it.
 
@@ -38,23 +38,26 @@ go test -race ./...
 
 ## Run it on a Tailscale network
 
-`deploy/compose.yaml` runs a network root and an example service, `jarvis`, that broadcasts a film from the Internet Archive. Each container joins your tailnet as its own device with HTTPS, and nothing is published on the host. The tailnet needs MagicDNS and HTTPS certificates turned on. Certificates put both device names in public certificate logs.
+`deploy/compose.yaml` runs a network root and an example service, `cinema`, that broadcasts a film from the Internet Archive. Each container joins your tailnet as its own device with HTTPS, and nothing is published on the host. The tailnet needs MagicDNS and HTTPS certificates turned on. Certificates put both device names in public certificate logs.
 
-1. Set `owner` in `deploy/jarvis.json` to the identity you will register.
-2. On the server, run `docker compose -f deploy/compose.yaml up -d --build`.
-3. Run `docker compose -f deploy/compose.yaml logs` and open the Tailscale login link from each container.
-4. When both logs show `serving`, continue on another device with your own tailnet name:
+Copy `deploy/` to a folder of your own first, and keep your names, accounts and files there. This repository holds only the example.
+
+1. Set `owner` in `cinema.json` to the identity you will register.
+2. In `compose.yaml`, point the build `context` at this directory.
+3. On the server, run `docker compose up -d --build` in your folder.
+4. Run `docker compose logs` and open the Tailscale login link from each container.
+5. When both logs show `serving`, continue on another device with your own tailnet name:
 
 ```sh
 go build -o channel ./cmd/channel
-./channel register -network https://channel.example.ts.net -id neal
-./channel service register jarvis
-./channel watch jarvis/video
+./channel register -network https://channel.example.ts.net -id ana
+./channel service register cinema
+./channel watch cinema/film
 ```
 
 Register the owner's identity as soon as the network is up. The first participant to claim an identifier gets it.
 
-To stop, run `docker compose -f deploy/compose.yaml down`. Add `-v` to delete all identities, keys and grants, then remove the two devices from your tailnet. By default a device must sign in again after 180 days.
+To stop, run `docker compose down`. Add `-v` to delete all identities, keys and grants, then remove the two devices from your tailnet. By default a device must sign in again after 180 days.
 
 ## Where things are
 

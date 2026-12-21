@@ -55,3 +55,4 @@ No objections recorded. Open questions: how to replace a lost key, and whether a
 
 - [Identity and access draft](../spec/draft/identity-and-access.md)
 - [Trial between two machines](../docs/integrations/2026-12-21-film-broadcast-on-tailscale.md)
+- 2026-12-21, answers to the open questions. Neal: how people are identified, and how a lost key is replaced, is for each network to decide. A stream needs an authenticated request to start. [Identification](identification.md) proposes the change

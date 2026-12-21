@@ -14,6 +14,9 @@ There are no published Channel Protocol releases.
 
 ### Protocol
 
-- Added an unreleased [draft](spec/draft/README.md) with examples and conformance cases. It covers [the first exchange](proposals/first-exchange.md), [stream types](proposals/stream-types.md), [identity and access](proposals/identity-and-access.md) and [delivery](proposals/delivery.md). All four proposals are accepted. The draft is not released. There is no earlier behavior to migrate from.
+- Added an unreleased [draft](spec/draft/README.md) with examples and conformance cases. It covers [the first exchange](proposals/first-exchange.md), [stream types](proposals/stream-types.md), [identity and access](proposals/identity-and-access.md) and [delivery](proposals/delivery.md). All four proposals are accepted. The draft is not released.
+- Proposed, for revision `draft-2026-12-21.2`: [identification](proposals/identification.md) chosen by each network, [live and offline channels](proposals/channel-state.md) and [operations that a service adds](proposals/service-operations.md). All three are in review. A service that follows the earlier revision would let an app decide access.
+
+There is no earlier behavior to migrate from.
 
 For future changes, link each entry to its proposal, affected rule, compatibility impact, evidence and migration path. Follow the [release guide](docs/maintainers/releases.md).

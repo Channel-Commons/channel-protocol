@@ -1,6 +1,6 @@
 # A network root and one service. Each joins your tailnet as its own device.
 # No ports are published on the host.
-name: channel
+name: channel-example
 
 x-common: &common
   image: channel-reference:local
@@ -18,20 +18,20 @@ services:
   network:
     <<: *common
     build: {context: .., dockerfile: deploy/Dockerfile}
-    container_name: channel-network
+    container_name: channel-example-network
     command: [channel-network, -tailscale, channel, -state, /state]
     volumes: ["network:/state"]
     mem_limit: 512m
 
-  jarvis:
+  cinema:
     <<: *common
-    container_name: channel-jarvis
-    command: [channel-service, -tailscale, -config, /etc/channel/jarvis.json, -network, channel, -state, /state]
-    volumes: ["jarvis:/state"]
+    container_name: channel-example-cinema
+    command: [channel-service, -tailscale, -config, /etc/channel/cinema.json, -network, channel, -state, /state]
+    volumes: ["cinema:/state", "./cinema.json:/etc/channel/cinema.json:ro"]
     mem_limit: 1g
     cpus: 2
     depends_on: [network]
 
 volumes:
   network:
-  jarvis:
+  cinema:

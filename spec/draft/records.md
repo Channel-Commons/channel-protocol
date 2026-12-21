@@ -17,7 +17,7 @@ An `id`, and a service `name`, MUST be 1 to 63 lowercase letters, digits or hyph
 | --- | --- | --- |
 | `name` | Owner | Required. Unique in the network |
 | `description` | Owner | Required. At most 500 characters |
-| `address` | Network | Where the service is, such as `jarvis.example.net` |
+| `address` | Network | Where the service is, such as `cinema.example.net` |
 | `url` | Network | Base URL for its interfaces |
 | `owner` | Network | `id` of the owning identity, taken from the sender |
 | `channels` | Owner | One or more [channels](#channel) |
