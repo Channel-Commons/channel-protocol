@@ -16,6 +16,7 @@ There are no published Channel Protocol releases.
 - Added a [player for the Mac](reference/README.md#watch-on-a-mac).
 - Added videos at a web address for feeds of your own, and a queue in the player for the Mac where a service has one.
 - Added support for two draft revisions at once. Clients use the newest that both sides know.
+- Added [guides](reference/guide/README.md) from an empty tailnet to services of your own in Docker, and [`examples/loop`](reference/examples/loop/main.go), a service program to copy. OpenCode can sign in like Claude Code and Codex. `channel watch -for` now fails, with a message, when nothing arrived in that time.
 
 ### Protocol
 

@@ -4,6 +4,7 @@
   ],
   "apps": [
     "https://claude.ai/oauth/claude-code-client-metadata",
-    "https://chatgpt.com/oauth/codex/client.json"
+    "https://chatgpt.com/oauth/codex/client.json",
+    "https://opencode.ai/oauth/opencode/client.json"
   ]
 }

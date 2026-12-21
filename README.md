@@ -13,6 +13,7 @@ The open standard for building online media networks.
 | See why a decision was made | [Proposal index](proposals/README.md) |
 | Read the current draft | [Draft](spec/draft/README.md) and [examples](spec/examples/README.md) |
 | Run the reference implementation | [Reference guide](reference/README.md) |
+| Build a network and services on Tailscale | [Guides](reference/guide/README.md) |
 | Write a testable rule | [Specification guide](spec/README.md) |
 | Understand who decides | [Governance](GOVERNANCE.md) |
 | Learn from other standards | [Research library](docs/research/README.md) |

@@ -86,6 +86,13 @@ func (a *app) watch(ctx context.Context, args []string) error {
 		}
 	}()
 	timeline, files := "", 0
+	// over ends the command when the time given with -for has run out.
+	over := func() error {
+		if files == 0 && *limit > 0 {
+			return fmt.Errorf("nothing arrived from %s within %s", args[0], *limit)
+		}
+		return nil
+	}
 	// open makes the output for a new timeline.
 	open := func(c protocol.Connection) (err error) {
 		name := *file
@@ -144,8 +151,11 @@ func (a *app) watch(ctx context.Context, args []string) error {
 		case protocol.AccessDenied, protocol.InvalidRequest, protocol.NotFound:
 			return err
 		}
-		if errors.Is(err, errPlayer) || ctx.Err() != nil {
+		if errors.Is(err, errPlayer) {
 			return nil
+		}
+		if ctx.Err() != nil {
+			return over()
 		}
 		if errors.Is(err, errClosed) {
 			return err
@@ -156,7 +166,7 @@ func (a *app) watch(ctx context.Context, args []string) error {
 		fmt.Fprintf(os.Stderr, "Interrupted (%v), joining again\n", err)
 		select {
 		case <-ctx.Done():
-			return nil
+			return over()
 		case <-time.After(wait):
 		}
 	}

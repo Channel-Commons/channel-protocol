@@ -1,6 +1,6 @@
 # Reference implementation
 
-A network root, a service and a command-line client for the [unreleased draft](../spec/draft/README.md), revision `draft-2026-12-21.3`. It also works with programs that use revision `.2`. It exists to test the draft. It is not a product, and it has no license yet.
+A network root, a service and a command-line client for the [unreleased draft](../spec/draft/README.md), revision `draft-2026-12-21.3`. It also works with programs that use revision `.2`. It exists to test the draft. It is not a product, and it has no license yet. To build a network of your own on Tailscale, follow [the guides](guide/README.md).
 
 You need Go 1.27 or newer. Media also needs `ffmpeg` 6.0 or newer, and watching needs `ffplay`, which comes with it.
 
@@ -38,30 +38,7 @@ go test -race -count=1 ./...
 
 ## Run it on a Tailscale network
 
-`deploy/compose.yaml` runs a network root and an example service, `cinema`, that plays films from a folder. Each container joins your tailnet as its own device with HTTPS, and nothing is published on the host. The tailnet needs MagicDNS and HTTPS certificates turned on. Certificates put both device names in public certificate logs.
-
-Copy `deploy/` to a folder of your own first, and keep your names, accounts and files there. This repository holds only the example.
-
-1. Put your films in a folder `videos` beside `compose.yaml`. The service can read everything in it.
-2. Set `owner` in `cinema.json` to the identity you will register.
-3. In `network.json`, set your login and devices, or remove `-config` from `compose.yaml` to use keys only.
-4. In `compose.yaml`, point the build `context` at this directory.
-5. On the server, run `docker compose up -d --build` in your folder.
-6. Run `docker compose logs` and open the Tailscale login link from each container.
-7. When both logs show `serving`, continue on another device with your own tailnet name:
-
-```sh
-go build -o channel ./cmd/channel
-./channel join -network https://channel.example.ts.net
-./channel service register cinema
-./channel call cinema list_videos
-./channel call cinema play video="Big Buck Bunny" position=60
-./channel watch cinema/film
-```
-
-With keys only, use `register -id ana` instead of `join`, as soon as the network is up. The first participant to claim an identifier gets it.
-
-To stop, run `docker compose down`. Add `-v` to delete all identities, keys and grants, then remove the two devices from your tailnet. By default a device must sign in again after 180 days.
+[The guides](guide/README.md) go step by step: [start a network](guide/network.md), [run services in Docker](guide/docker.md), [write a service of your own](guide/service.md) and [connect AI apps](guide/ai-apps.md). `deploy/` holds the files they start from.
 
 ## Play files on request
 
@@ -73,35 +50,13 @@ A source with a `folder` is a player. It adds the operations `list_videos`, `pla
 
 ### Add a feed of your own
 
-A Go program that imports `service` can supply a feed and operations that this repository doesn't have, such as a playlist or a camera.
-
-- Write a `media.Program`, which returns the next picture and sound when asked. `media.NewStage` turns it into a feed: it encodes, stops when nobody has watched for a while, and calls `Open` again when a viewer returns. `Open` decides where that viewer comes in. Say which it is with `on_wake` on the channel. The service cannot check this for you.
-- `media.OpenLibrary` lists and decodes the videos of a folder. `media.Examine` and `media.Decode` do the same for a video at a web address.
-- Pass the feed in `Config.Feeds` and name it as a channel's `source`. A feed that is a `media.Reporter` also has its changes announced and its memory kept.
-- Pass operations from `service.Own` in `Config.Operations`. The service checks the caller's right on the channel first.
-
-`tests/feeds_test.go` has two complete small examples.
+A Go program that imports `service` can supply a feed and operations that this repository doesn't have, such as a playlist or a camera. [`examples/loop`](examples/loop/main.go) is a complete one to copy, and [Write a service](guide/service.md) explains it. `tests/feeds_test.go` has two smaller examples.
 
 A source with an `input` always plays one file or URL. `channel describe SERVICE` lists what a service adds.
 
 ## Let the network recognise people
 
-By default, everyone needs a key. With `-config`, the network also recognises people from their Tailscale device, and AI apps can sign in. See [`deploy/network.json`](deploy/network.json).
-
-- `login` is a Tailscale account and `devices` are names in your tailnet. List only devices whose programs may act as that person. A server signed in with the same account must not be on the list. A name can pass to another of your devices when it becomes free, so prefer the device's node ID, which `tailscale status --json` shows as `ID`.
-- Nobody else can register an identity with a key, unless you add `"keys": true`. Services keep using their keys.
-- Remove a person or an app from the file and restart to sign their apps out.
-- `apps` holds the identifiers of apps that may ask to sign in. Each is the URL of the app's own description, and the network reads no other. The example lists Claude Code and Codex.
-- On a listed device, `channel join -network URL` is enough. No key is stored.
-
-To connect an AI app that runs on a listed device:
-
-```sh
-claude mcp add --transport http --scope user channel https://channel.example.ts.net/mcp
-codex mcp add channel --url https://channel.example.ts.net/mcp
-```
-
-Start the sign-in from the app (`/mcp` in Claude Code, `codex mcp login channel`). A page of your network asks whether to allow it. The app then sees each service's operations as tools, such as `cinema__play`. It cannot give anyone access. `channel app list` and `channel app remove ID` manage what you have allowed.
+By default, everyone needs a key. With `-config`, the network also recognises people from their Tailscale device, and AI apps such as Claude Code, Codex and OpenCode can sign in. [Start the network](guide/network.md#2-say-who-you-are) explains [`deploy/network.json`](deploy/network.json), and [Connect AI apps](guide/ai-apps.md) the apps. `channel app list` and `channel app remove ID` manage what you have allowed.
 
 To try this without Tailscale, run `channel-network -local` with `{"people": [{"id": "ana", "local": true}]}`, which accepts every program on the machine.
 
@@ -134,6 +89,8 @@ The parts without an interface are in the `ChannelKit` library, which also build
 | `client`, `cmd` | Client library and programs |
 | `listen` | Loopback and Tailscale listeners |
 | `apps/mac` | Player for the Mac, in Swift |
+| `examples` | Descriptions of services, and `loop`, a service program to copy |
+| `guide` | Step by step from an empty tailnet to services of your own |
 
 ## Limits
 

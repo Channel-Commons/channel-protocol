@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"context"
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
@@ -17,7 +18,24 @@ import (
 	"github.com/Channel-Commons/channel-protocol/reference/media"
 	"github.com/Channel-Commons/channel-protocol/reference/protocol"
 	"github.com/Channel-Commons/channel-protocol/reference/rpc"
+	"github.com/Channel-Commons/channel-protocol/reference/service"
 )
+
+// unlit is a channel that no viewer can start.
+type unlit struct{ *media.Stage }
+
+func (unlit) Wakes() bool                 { return false }
+func (unlit) Open(context.Context) error  { return nil }
+func (unlit) Next(int64, int) media.Frame { return media.Frame{} }
+func (unlit) Close()                      {}
+
+func dark() service.Config {
+	u := &unlit{}
+	u.Stage = media.NewStage("unlit", u, time.Second, quiet())
+	return service.Config{Name: "dark", Description: "Never on", Owner: "ana", Feeds: map[string]media.Feed{"unlit": u},
+		Channels: []service.ChannelConfig{{Source: "unlit", Access: service.Policy{Read: service.Open},
+			Channel: protocol.Channel{Name: "Window", Description: "Dark", Path: "/window", Delivery: "broadcast", Stream: "video"}}}}
+}
 
 // noisy makes a clip too large to disappear into socket buffers.
 func noisy(t *testing.T, seconds string) string {
@@ -216,6 +234,17 @@ func TestProgram(t *testing.T) {
 		}
 		if out, err := register("dee", "Dee"); err != nil {
 			w.t.Fatalf("a corrected registration failed: %s", out)
+		}
+	})
+	each(t, "nothing to watch", func(w *world) {
+		w.serve(dark())
+		home := w.t.TempDir()
+		if out, err := w.cli(home, "register", "-network", w.rootURL, "-id", "dee").CombinedOutput(); err != nil {
+			w.t.Fatalf("%s", out)
+		}
+		out, err := w.cli(home, "watch", "-o", filepath.Join(home, "none.mp4"), "-for", "2s", "dark/window").CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "nothing arrived from dark/window within 2s") {
+			w.t.Fatalf("a channel that never started: %v %s", err, out)
 		}
 	})
 	if testing.Short() {

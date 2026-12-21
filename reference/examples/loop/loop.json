@@ -1,0 +1,30 @@
+{
+  "name": "loop",
+  "description": "One video on a loop. Anyone allowed to control it can play another",
+  "owner": "ana",
+  "channels": [
+    {
+      "name": "Video",
+      "description": "The video, with sound, from its beginning each time",
+      "path": "/video",
+      "delivery": "broadcast",
+      "stream": "audiovideo",
+      "on_wake": "restart",
+      "source": "loop",
+      "access": {"read": "ask"}
+    },
+    {
+      "name": "Status",
+      "description": "Each change of video, as JSON",
+      "path": "/status",
+      "delivery": "broadcast",
+      "stream": "text",
+      "source": "loop",
+      "access": {"read": "ask"}
+    }
+  ],
+  "loop": {
+    "address": "https://archive.org/download/BigBuckBunny_124/Content/big_buck_bunny_720p_surround.mp4",
+    "idle_seconds": 60
+  }
+}
