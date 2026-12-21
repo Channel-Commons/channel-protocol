@@ -42,7 +42,7 @@ Follow [Run it on a Tailscale network](../../reference/README.md#run-it-on-a-tai
 | Withdrawal ends the stream within 5 seconds | Ended in about 0.1 s. Rejoining gave `access_denied` |
 | A dropped connection recovers | Rejoined by itself, skipping what was missed. The recording decoded |
 | Restarting keeps records | Identity, ownership, channel and withdrawal all remained. Playback resumed on a new timeline |
-| A token works only for its recipient, until it expires | `unauthenticated` at another recipient. The check after expiry is still running |
+| A token works only for its recipient, until it expires | Accepted at once. `unauthenticated` at another recipient, and again after 10 minutes 5 seconds |
 
 The first registration probably failed because `jarvis` was still obtaining its first HTTPS certificate. Both programs now obtain it before they serve. The fixed build ran and played the film, but only with certificates that already existed, so a first start has not been repeated.
 
