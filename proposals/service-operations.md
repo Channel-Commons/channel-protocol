@@ -50,4 +50,5 @@ Pending. Neal asked on 2026-12-21 for a stream that an AI app can control throug
 
 ## Follow-up
 
+- [Trial with an AI app](../docs/integrations/2026-12-21-controlled-film-on-tailscale.md)
 - [Operations draft](../spec/draft/operations.md#a-services-own-operations)

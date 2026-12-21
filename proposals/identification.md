@@ -51,4 +51,5 @@ Pending. Neal asked on 2026-12-21 that identification be left to each network, a
 ## Follow-up
 
 - [Identity and access draft](../spec/draft/identity-and-access.md)
+- [Trial with an AI app](../docs/integrations/2026-12-21-controlled-film-on-tailscale.md)
 - Replaces part of [identity and access](identity-and-access.md)

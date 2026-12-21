@@ -51,4 +51,5 @@ Pending. Neal described the offline state on 2026-12-21 and left the trigger to 
 ## Follow-up
 
 - [Delivery draft](../spec/draft/delivery.md#channel-state)
+- [Trial with an AI app](../docs/integrations/2026-12-21-controlled-film-on-tailscale.md)
 - Changes one rule of [delivery](delivery.md)

@@ -1,9 +1,10 @@
 # Integration evidence
 
-No independent implementations have been tested together. An example, reference implementation or passed repository check alone cannot demonstrate interoperability.
+No independent services or clients of this protocol have been tested together. An example, reference implementation or passed repository check alone cannot demonstrate interoperability.
 
 | Date | Trial | Result |
 | --- | --- | --- |
+| 2026-12-21 | [AI app controls a film through the network](2026-12-21-controlled-film-on-tailscale.md) | Pass with Codex, after two fixes. Claude Code connected only |
 | 2026-12-21 | [Film broadcast between two machines](2026-12-21-film-broadcast-on-tailscale.md) | Pass. One implementation in every role |
 
 ## Record a result
