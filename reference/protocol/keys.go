@@ -61,6 +61,7 @@ type Claims struct {
 	Owner     string `json:"owner,omitempty"`
 	Act       string `json:"act,omitempty"`
 	App       string `json:"app,omitempty"`
+	SignIn    string `json:"sign_in,omitempty"` // which sign-in of the app, for the network itself
 	IssuedAt  int64  `json:"iat,omitempty"`
 	ExpiresAt int64  `json:"exp,omitempty"`
 }

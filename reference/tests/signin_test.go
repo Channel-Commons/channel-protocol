@@ -369,3 +369,136 @@ func TestServiceOperations(t *testing.T) {
 		})
 	})
 }
+
+func TestSignInDefences(t *testing.T) {
+	each(t, "a removed sign-in cannot continue through another of the same app", func(w *world) {
+		w.known()
+		root := w.rootURL + "/mcp"
+		lost, kept := w.redeem(w.code1(root), nil), w.redeem(w.code1(root), nil)
+		again := func(token string) (out protocol.TokenResult, err error) {
+			return out, w.via(w.rootURL, token, "issue_token", protocol.TokenRequest{Audience: testNetwork}, &out)
+		}
+		first, err := again(lost.Access)
+		w.code("before", err, "")
+		time.Sleep(1100 * time.Millisecond)
+		second, err := again(first.Token)
+		w.code("a token from a token", err, "")
+		if second.ExpiresAt.After(first.ExpiresAt) {
+			w.t.Errorf("the token was prolonged from %v to %v", first.ExpiresAt, second.ExpiresAt)
+		}
+		var apps protocol.AppList
+		w.code("list", w.ana.Root(w.ctx, "list_apps", nil, &apps), "")
+		w.code("remove", w.ana.Root(w.ctx, "remove_app", protocol.AppRequest{App: apps.Apps[0].ID}, nil), "")
+		for _, token := range []string{lost.Access, first.Token, second.Token} {
+			_, err = again(token)
+			w.code("after removal", err, protocol.Unauthenticated)
+		}
+		w.code("the other sign-in", w.via(w.rootURL, kept.Access, "search", nil, nil), "")
+	})
+	each(t, "leaving the configuration ends sign-ins", func(w *world) {
+		w.known()
+		for what, change := range map[string]func(){
+			"the app":    func() { w.apps = []string{"https://other.example/app.json"} },
+			"the person": func() { w.people = []protocol.Identity{{ID: "ben"}} },
+		} {
+			apps := w.apps
+			got := w.redeem(w.code1(w.rootURL+"/mcp"), nil)
+			change()
+			w.startRoot()
+			w.code(what, w.via(w.rootURL, got.Access, "search", nil, nil), protocol.Unauthenticated)
+			w.apps, w.people = apps, nil
+			w.startRoot()
+			same(w, what+" renews", w.renewApp(got.Refresh).Error, "invalid_grant")
+		}
+	})
+	each(t, "a closed network takes no new keys", func(w *world) {
+		w.closed = true
+		w.known()
+		d, err := w.stranger().Describe(w.ctx, w.rootURL)
+		w.code("describe", err, "")
+		same(w, "ways", d.Network.Identification, []string{"connection", "oauth"})
+		_, err = w.stranger().Send(w.ctx, client.NewID(), protocol.Message{Type: "identity.register", Body: protocol.MessageBody{ID: "eve"}})
+		w.code("a new key", err, protocol.AccessDenied)
+	})
+	each(t, "another page cannot use up the questions", func(w *world) {
+		w.known()
+		page := w.askFor(w.rootURL+"/mcp", nil)
+		w.device.Store("ben")
+		for range 25 {
+			w.askFor(w.rootURL+"/mcp", nil)
+		}
+		w.device.Store("ana")
+		same(w, "ana can still answer", w.decideApp(page, "allow").status, 303)
+		same(w, "an image", w.send("GET", w.rootURL+"/signin?client_id="+url.QueryEscape(w.apps[0]), map[string]string{"Sec-Fetch-Dest": "image"}, "").status, 400)
+	})
+}
+
+// hostile registers a service that describes itself with the given operations.
+func (w *world) hostile(answer *atomic.Value) *protocol.Service {
+	r, s := w.serve(text())
+	r.stop()
+	r.server.set(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		answer.Load().(func(http.ResponseWriter))(rw)
+	}))
+	return s
+}
+
+func TestHostileService(t *testing.T) {
+	each(t, "its description", func(w *world) {
+		if !w.mcp {
+			return
+		}
+		w.known()
+		w.serve(theater(w.t, 0))
+		var answer atomic.Value
+		op := func(name, schema string) string {
+			return `{"name":"` + name + `","description":"d","method":"POST","path":"/v1/operations/` + name + `","right":"read","channel":"/x","input":` + schema + `}`
+		}
+		answer.Store(func(rw http.ResponseWriter) {
+			_, _ = io.WriteString(rw, `{"operations":[`+strings.Join([]string{op("a", `{"Type":"object"}`), op("b", `{"type":"object","\u0078-mcp-header":"a"}`),
+				op("c", `{"type":"object","maximum":1e999}`), op("d", `{"type":"object","properties":{"p":{"\u0024ref":"http://x"}}}`),
+				op("e", `{"type":"object","type":"string"}`), op("f", `{"type":"object","properties":7}`), op("fine", `{"type":"object"}`)}, ",")+`]}`)
+		})
+		bad := w.hostile(&answer)
+		w.startRoot() // forgets what it heard from the honest one
+		token, err := w.ana.Token(w.ctx, testNetwork)
+		w.code("token", err, "")
+		list := func() string {
+			return w.send("POST", w.rootURL+"/mcp", map[string]string{"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+				"Authorization": "Bearer " + token}, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`).body
+		}
+		got := list()
+		for _, name := range []string{"theater__play", bad.Name + "__fine"} {
+			if !strings.Contains(got, `"`+name+`"`) {
+				w.t.Errorf("no tool %s", name)
+			}
+		}
+		for _, name := range []string{"a", "b", "c", "d", "e"} {
+			if strings.Contains(got, `"`+bad.Name+"__"+name+`"`) {
+				w.t.Errorf("tool %s was accepted", name)
+			}
+		}
+
+		var asked atomic.Int64
+		answer.Store(func(rw http.ResponseWriter) {
+			asked.Add(1)
+			_, _ = io.WriteString(rw, `{"operations":[`+strings.Repeat(`{},`, 10<<20)+`{}]}`)
+		})
+		w.startRoot() // forgets what it heard
+		if got := list(); !strings.Contains(got, `"theater__play"`) || strings.Contains(got, bad.Name+"__") {
+			w.t.Errorf("after a huge description: %.300s", got)
+		}
+		same(w, "asked once", asked.Load(), 1)
+
+		answer.Store(func(http.ResponseWriter) { time.Sleep(4 * time.Second) })
+		w.startRoot()
+		w.code("an unanswering service", w.ana.Root(w.ctx, "call_service", protocol.CallRequest{Service: bad.Name, Operation: "fine"}, nil), protocol.Unavailable)
+		start := time.Now()
+		for range 3 {
+			list()
+		}
+		if took := time.Since(start); took > time.Second {
+			w.t.Errorf("a silent service held up the others for %v", took)
+		}
+	})
+}

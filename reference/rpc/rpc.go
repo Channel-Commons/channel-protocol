@@ -32,6 +32,8 @@ type Caller struct {
 	Service  string // set when the key belongs to a registered service
 	Act      string // set when someone forwarded the request
 	App      string // set when an app acts for the identity
+	SignIn   string // which sign-in of the app
+	Until    int64  // when the caller's token ends, or 0
 }
 
 // Op is one operation.
@@ -187,9 +189,7 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) tools(ops []*Op) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: s.Name, Version: protocol.Revision}, &mcp.ServerOptions{Instructions: s.Instructions})
 	for _, op := range ops {
-		server.AddTool(tool(op.Info), func(ctx context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			return s.tool(ctx, r, op)
-		})
+		s.add(server, op)
 	}
 	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, r mcp.Request) (mcp.Result, error) {
@@ -203,6 +203,19 @@ func (s *Server) tools(ops []*Op) *mcp.Server {
 		}
 	})
 	return server
+}
+
+// add leaves out an operation whose description the MCP library refuses with a
+// panic. Descriptions of other services' operations are not under our control.
+func (s *Server) add(server *mcp.Server, op *Op) {
+	defer func() {
+		if why := recover(); why != nil {
+			s.Log.Warn("operation cannot be a tool", "operation", op.Info.Name, "error", why)
+		}
+	}()
+	server.AddTool(tool(op.Info), func(ctx context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return s.tool(ctx, r, op)
+	})
 }
 
 // signIn tells an app that has no valid token where to get one. Clients that

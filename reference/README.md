@@ -77,7 +77,9 @@ A source with an `input` always plays one file or URL. `channel describe SERVICE
 
 By default, everyone needs a key. With `-config`, the network also recognises people from their Tailscale device, and AI apps can sign in. See [`deploy/network.json`](deploy/network.json).
 
-- `login` is a Tailscale account and `devices` are names in your tailnet. List only devices whose programs may act as that person. A server signed in with the same account must not be on the list.
+- `login` is a Tailscale account and `devices` are names in your tailnet. List only devices whose programs may act as that person. A server signed in with the same account must not be on the list. A name can pass to another of your devices when it becomes free, so prefer the device's node ID, which `tailscale status --json` shows as `ID`.
+- Nobody else can register an identity with a key, unless you add `"keys": true`. Services keep using their keys.
+- Remove a person or an app from the file and restart to sign their apps out.
 - `apps` holds the identifiers of apps that may ask to sign in. Each is the URL of the app's own description, and the network reads no other. The example lists Claude Code and Codex.
 - On a listed device, `channel join -network URL` is enough. No key is stored.
 

@@ -29,7 +29,7 @@ const (
 	askLife   = 10 * time.Minute    // to decide
 	codeLife  = time.Minute         // to collect the first token
 	appUnused = 30 * 24 * time.Hour // until an app must ask again
-	maxAsks   = 1000
+	maxAsks   = 20                  // waiting for one person
 )
 
 // signIn is an app that a person has allowed.
@@ -223,6 +223,10 @@ func (n *Network) back(redirect, state string, add url.Values) string {
 }
 
 func (n *Network) askPage(w http.ResponseWriter, r *http.Request) {
+	if dest := r.Header.Get("Sec-Fetch-Dest"); dest != "" && dest != "document" { // an image or frame on another page
+		n.page(w, http.StatusBadRequest, page{Title: "This page cannot be embedded"})
+		return
+	}
 	q := r.URL.Query()
 	c, err := n.client(r.Context(), q.Get("client_id"))
 	if err == nil && !c.allows(q.Get("redirect_uri")) {
@@ -257,14 +261,21 @@ func (n *Network) askPage(w http.ResponseWriter, r *http.Request) {
 	a.until = time.Now().Add(askLife)
 	id := rand.Text()
 	n.mu.Lock()
+	waiting, oldest := 0, ""
 	for k, old := range n.asks {
 		if time.Now().After(old.until) {
 			delete(n.asks, k)
+		} else if old.identity == a.identity {
+			waiting++
+			if oldest == "" || old.until.Before(n.asks[oldest].until) {
+				oldest = k
+			}
 		}
 	}
-	if len(n.asks) < maxAsks {
-		n.asks[hashed(id)] = a
+	if waiting >= maxAsks {
+		delete(n.asks, oldest)
 	}
+	n.asks[hashed(id)] = a
 	m := n.s.Identities[a.identity]
 	n.mu.Unlock()
 	to, _ := url.Parse(a.redirect)
@@ -326,6 +337,7 @@ func (n *Network) appToken(w http.ResponseWriter, r *http.Request) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	var s *signIn
+	apps := len(n.s.Apps)
 	switch f.Get("grant_type") {
 	case "authorization_code":
 		s = n.redeem(f, asked)
@@ -336,8 +348,10 @@ func (n *Network) appToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s == nil {
-		if err := n.save(); err != nil { // a refusal can end a sign-in
-			n.cfg.Log.Error("state not saved", "error", err)
+		if len(n.s.Apps) != apps { // the refusal ended a sign-in
+			if err := n.save(); err != nil {
+				n.cfg.Log.Error("state not saved", "error", err)
+			}
 		}
 		refuse("invalid_grant")
 		return
@@ -350,7 +364,7 @@ func (n *Network) appToken(w http.ResponseWriter, r *http.Request) {
 		rpc.WriteError(w, err)
 		return
 	}
-	t := n.mint(s.Identity, s.For, "", s.Name)
+	t := n.mint(&rpc.Caller{Identity: s.Identity, App: s.Name, SignIn: s.ID}, s.For, "")
 	rpc.WriteJSON(w, http.StatusOK, map[string]any{"access_token": t.Token, "token_type": "Bearer",
 		"expires_in": int(time.Until(t.ExpiresAt).Seconds()), "refresh_token": next})
 }

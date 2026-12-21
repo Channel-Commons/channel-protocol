@@ -33,7 +33,11 @@ type Config struct {
 	// Identify says whose connection comes from an address, or "". With it,
 	// people need no key.
 	Identify func(ctx context.Context, remote string) (string, error)
-	People   []protocol.Identity // added if they are not registered yet
+	// People are added if they are not registered yet. Unless it is nil, apps
+	// of anyone else are signed out.
+	People []protocol.Identity
+	// Closed refuses new identities that register with a key.
+	Closed bool
 	// Apps lists the client identifiers of apps that may ask people to sign
 	// in. Each is the URL of the app's own description.
 	Apps       []string
@@ -69,7 +73,7 @@ type Network struct {
 	mu   sync.Mutex
 	s    state
 
-	offers  map[string]offers
+	offers  map[string]*offers // by URL
 	clients map[string]*clientInfo
 	asks    map[string]*ask // waiting for a person, by hash
 	codes   map[string]*ask // by hash
@@ -88,8 +92,8 @@ func New(cfg Config) (*Network, error) {
 	if cfg.TokenLife == 0 || cfg.TokenLife > protocol.MaxTokenLife {
 		cfg.TokenLife = protocol.MaxTokenLife
 	}
-	n := &Network{cfg: cfg, path: filepath.Join(cfg.Dir, "network.json"), via: &client.REST{HTTP: client.Direct(cfg.HTTP)},
-		web: client.Direct(&http.Client{}), offers: map[string]offers{}, clients: map[string]*clientInfo{}, asks: map[string]*ask{}, codes: map[string]*ask{}}
+	n := &Network{cfg: cfg, path: filepath.Join(cfg.Dir, "network.json"), via: &client.REST{HTTP: client.Direct(cfg.HTTP), Most: maxAnswer},
+		web: client.Direct(&http.Client{}), offers: map[string]*offers{}, clients: map[string]*clientInfo{}, asks: map[string]*ask{}, codes: map[string]*ask{}}
 	n.s = state{Identities: map[string]*member{}, Services: map[string]*listing{},
 		Queue: queue.New(protocol.Remove), Replies: map[string]string{}, Apps: map[string]*signIn{}}
 	if err := store.Load(n.path, &n.s); err != nil {
@@ -102,8 +106,17 @@ func New(cfg Config) (*Network, error) {
 		if err := protocol.CheckName("id", p.ID); err != nil {
 			return nil, err
 		}
-		if n.s.Identities[p.ID] == nil {
+		if m := n.s.Identities[p.ID]; m == nil {
 			n.s.Identities[p.ID] = &member{Identity: p}
+		} else if m.Key != "" {
+			cfg.Log.Warn("this person registered with a key before, and that key still works", "identity", p.ID)
+		}
+	}
+	for id, s := range n.s.Apps {
+		listed := cfg.People == nil || slices.ContainsFunc(cfg.People, func(p protocol.Identity) bool { return p.ID == s.Identity })
+		if !n.canSignIn() || !listed || !slices.Contains(cfg.Apps, s.Client) {
+			cfg.Log.Info("app signed out, because it or its person is no longer listed", "app", s.Name, "identity", s.Identity)
+			delete(n.s.Apps, id)
 		}
 	}
 	return n, n.save()
@@ -127,10 +140,11 @@ func (n *Network) authenticate(bearer string) (*rpc.Caller, error) {
 		if c.Audience != n.cfg.Address || c.Issuer != n.cfg.Name || m == nil {
 			return nil, protocol.Errorf(protocol.Unauthenticated, "the token is not for this network root")
 		}
-		if c.App != "" && !n.allowedApp(m.ID, c.App) {
+		// Removing an app takes effect at once here.
+		if s := n.s.Apps[c.SignIn]; c.App != "" && (s == nil || s.Identity != m.ID) {
 			return nil, protocol.Errorf(protocol.Unauthenticated, "%s no longer allows %s", m.ID, c.App)
 		}
-		caller := &rpc.Caller{Key: m.Key, Identity: m.ID, App: c.App}
+		caller := &rpc.Caller{Key: m.Key, Identity: m.ID, App: c.App, SignIn: c.SignIn, Until: c.ExpiresAt}
 		if caller.Key == "" {
 			caller.Key = memberKey(m.ID)
 		}
@@ -155,16 +169,6 @@ func (n *Network) authenticate(bearer string) (*rpc.Caller, error) {
 		}
 	}
 	return caller, nil
-}
-
-// allowedApp makes removing an app take effect at once here. The lock must be held.
-func (n *Network) allowedApp(identity, app string) bool {
-	for _, s := range n.s.Apps {
-		if s.Identity == identity && s.Name == app {
-			return true
-		}
-	}
-	return false
 }
 
 func needIdentity(c *rpc.Caller) error {
@@ -223,7 +227,10 @@ func (n *Network) Handler() http.Handler {
 }
 
 func (n *Network) describe(s *rpc.Server) protocol.Description {
-	ways := []string{protocol.ByKey}
+	var ways []string
+	if !n.cfg.Closed {
+		ways = append(ways, protocol.ByKey)
+	}
 	if n.cfg.Identify != nil {
 		ways = append(ways, protocol.ByConnection)
 	}
@@ -357,6 +364,9 @@ func (n *Network) registerIdentity(c *rpc.Caller, b protocol.MessageBody, reply 
 	if c.Identity != "" {
 		return protocol.Errorf(protocol.Conflict, "this key already belongs to %s", c.Identity)
 	}
+	if n.cfg.Closed {
+		return protocol.Errorf(protocol.AccessDenied, "this network does not accept new identities with a key. Its operator adds people")
+	}
 	if n.s.Identities[b.ID] != nil {
 		return protocol.Errorf(protocol.Conflict, "the id %s is taken", b.ID)
 	}
@@ -481,15 +491,23 @@ func (n *Network) token(_ context.Context, c *rpc.Caller, in protocol.TokenReque
 			return protocol.TokenResult{}, protocol.Errorf(protocol.NotFound, "no service at %s", in.Audience)
 		}
 	}
-	return n.mint(c.Identity, in.Audience, "", c.App), nil
+	return n.mint(c, in.Audience, ""), nil
 }
 
-func (n *Network) mint(identity, audience, act, app string) protocol.TokenResult {
+// mint issues a token for the caller. One for the root itself does not outlast
+// the token that asked for it, so nobody can renew one for ever.
+func (n *Network) mint(c *rpc.Caller, audience, act string) protocol.TokenResult {
 	now := time.Now()
 	expires := now.Add(n.cfg.TokenLife).UTC()
-	return protocol.TokenResult{Identity: identity, ExpiresAt: expires,
-		Token: n.s.Key.Sign(protocol.TokenKind, protocol.Claims{Issuer: n.cfg.Name, Subject: identity,
-			Audience: audience, Act: act, App: app, IssuedAt: now.Unix(), ExpiresAt: expires.Unix()})}
+	claims := protocol.Claims{Issuer: n.cfg.Name, Subject: c.Identity, Audience: audience, Act: act, App: c.App, IssuedAt: now.Unix()}
+	if audience == n.cfg.Address {
+		claims.SignIn = c.SignIn
+		if c.Until != 0 && c.Until < expires.Unix() {
+			expires = time.Unix(c.Until, 0).UTC()
+		}
+	}
+	claims.ExpiresAt = expires.Unix()
+	return protocol.TokenResult{Identity: c.Identity, ExpiresAt: expires, Token: n.s.Key.Sign(protocol.TokenKind, claims)}
 }
 
 func (n *Network) search(_ context.Context, c *rpc.Caller, in protocol.SearchRequest) (protocol.ServiceList, error) {
@@ -520,7 +538,7 @@ func (n *Network) lookup(ctx context.Context, c *rpc.Caller, in protocol.NameReq
 	}
 	var ops []protocol.Operation
 	if c.Service != in.Name { // a service that looks itself up may not be answering yet
-		ops, _ = n.added(ctx, in.Name)
+		ops, _ = n.added(ctx, in.Name, true)
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -543,7 +561,7 @@ func (n *Network) forward(ctx context.Context, c *rpc.Caller, service string, ca
 		n.mu.Unlock()
 		return protocol.Errorf(protocol.NotFound, "no service %s", service)
 	}
-	url, token := l.URL, n.mint(c.Identity, l.Address, "network", c.App).Token
+	url, token := l.URL, n.mint(c, l.Address, "network").Token
 	n.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()

@@ -34,7 +34,7 @@ Services other than the root MUST NOT accept proofs.
 
 ## Tokens
 
-`issue_token` takes `audience`, a service address, and returns a token for the identity that the network recognised. A token MUST expire within 10 minutes. The root also accepts a token addressed to itself.
+`issue_token` takes `audience`, a service address, and returns a token for the identity that the network recognised. A token MUST expire within 10 minutes. The root also accepts a token addressed to itself. If a token was used to ask for one of those, the new one MUST NOT outlast it.
 
 A service MUST check the signature with the network's key, the issuer, its own address as audience, and expiry. Any failure is `unauthenticated`. Expiry stops new requests. A stream needs a valid token to start and does not end when that token expires.
 
@@ -46,7 +46,7 @@ An app acts for an identity after the person has allowed it. On a network that o
 
 A service MUST refuse `decide_access` with `access_denied` when the token has `app`. The root MUST refuse registration messages and changes to apps in the same way. Otherwise an app has the rights of the identity. When the root forwards a request, it MUST issue a new token that keeps `app`, and MUST NOT pass on the one it received.
 
-An identity MUST be able to list its apps and remove them. After removal, the network MUST NOT renew that app's tokens, and the root SHOULD refuse those it has issued. A service accepts one until it expires.
+An identity MUST be able to list its apps and remove them. After removal, the network MUST NOT renew that app's tokens, and the root SHOULD refuse those it has issued, even if the person still allows the same app elsewhere. A service accepts one until it expires.
 
 A network MAY accept a renewal token again for a short time after its first use, because the answer may have been lost. Any later use MUST end the app's sign-in.
 

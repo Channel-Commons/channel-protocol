@@ -18,7 +18,9 @@ import (
 
 const (
 	offersLife = 10 * time.Second // how long a service's list of operations is reused
+	retryAfter = 2 * time.Second  // after it did not answer
 	maxOffers  = 40               // operations of one service
+	maxAnswer  = 4 << 20          // bytes that the network passes on
 	maxSchema  = 16 << 10
 )
 
@@ -29,42 +31,65 @@ var (
 
 // offers is what a service adds, as it last described it.
 type offers struct {
-	ops   []protocol.Operation
-	until time.Time
+	ops    []protocol.Operation
+	err    error
+	until  time.Time
+	asking chan struct{} // closed when a request for the description ends
 }
 
-// added returns the operations that a service adds. The last known ones serve
-// while it does not answer.
-func (n *Network) added(ctx context.Context, name string) ([]protocol.Operation, error) {
+// added returns the operations that a service adds. Unless fresh is set, it
+// waits for the service only the first time, and uses what it last heard after
+// that. One slow service must not hold up the others.
+func (n *Network) added(ctx context.Context, name string, fresh bool) ([]protocol.Operation, error) {
 	n.mu.Lock()
+	defer n.mu.Unlock()
 	l := n.s.Services[name]
 	if l == nil || l.Withdrawn {
-		n.mu.Unlock()
 		return nil, protocol.Errorf(protocol.NotFound, "no service %s", name)
 	}
-	url, known := l.URL, n.offers[name]
-	n.mu.Unlock()
-	if time.Now().Before(known.until) {
-		return known.ops, nil
+	o := n.offers[l.URL]
+	if o == nil {
+		o = &offers{}
+		n.offers[l.URL] = o
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	if o.asking == nil && time.Now().After(o.until) {
+		o.asking = make(chan struct{})
+		go n.ask(name, l.URL, o)
+	}
+	if asking := o.asking; asking != nil && (fresh || o.ops == nil && o.err == nil) {
+		n.mu.Unlock()
+		select {
+		case <-asking:
+		case <-ctx.Done():
+		}
+		n.mu.Lock()
+		if ctx.Err() != nil {
+			return nil, protocol.Errorf(protocol.Unavailable, "%s has not answered yet", name)
+		}
+	}
+	return o.ops, o.err
+}
+
+// ask reads a service's description. It does not end with the request that
+// needed it, because others may wait for the same answer.
+func (n *Network) ask(name, url string, o *offers) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	var d protocol.Description
 	err := n.via.Call(client.WithRevision(ctx, protocol.Revision), url, "", "describe", nil, &d, nil)
-	if err != nil {
-		n.cfg.Log.Warn("operations not read", "service", name, "error", err)
-		err = protocol.Errorf(protocol.Unavailable, "%s cannot be used now", name)
-	} else {
-		known.ops = usable(d.Operations)
-	}
-	known.until = time.Now().Add(offersLife)
 	n.mu.Lock()
-	n.offers[name] = known
-	n.mu.Unlock()
-	if known.ops != nil {
-		err = nil
+	defer n.mu.Unlock()
+	if err == nil {
+		o.ops, o.err, o.until = usable(d.Operations), nil, time.Now().Add(offersLife)
+	} else {
+		n.cfg.Log.Warn("operations not read", "service", name, "error", err)
+		o.until = time.Now().Add(retryAfter)
+		if o.ops == nil {
+			o.err = protocol.Errorf(protocol.Unavailable, "%s cannot be used now", name)
+		}
 	}
-	return known.ops, err
+	close(o.asking)
+	o.asking = nil
 }
 
 // usable keeps the operations that follow the draft. The list comes from the
@@ -72,13 +97,17 @@ func (n *Network) added(ctx context.Context, name string) ([]protocol.Operation,
 func usable(all []protocol.Operation) []protocol.Operation {
 	out := []protocol.Operation{}
 	for _, op := range all {
-		var schema struct {
-			Type string `json:"type"`
-		}
 		if op.Right == "" || !operationName.MatchString(op.Name) || op.Method != http.MethodPost || op.Path != "/v1/operations/"+op.Name ||
-			protocol.CheckText("description", op.Description, 500, true) != nil ||
-			len(op.Input) > maxSchema || bytes.Contains(op.Input, []byte(`"$ref"`)) || bytes.Contains(op.Input, []byte(`"x-mcp`)) ||
-			json.Unmarshal(op.Input, &schema) != nil || schema.Type != "object" {
+			protocol.CheckText("description", op.Description, 500, true) != nil || len(op.Input) > maxSchema {
+			continue
+		}
+		// Check and pass on the decoded schema. The text can be read in more than one way.
+		var schema map[string]any
+		if json.Unmarshal(op.Input, &schema) != nil || schema["type"] != "object" || !plain(schema) {
+			continue
+		}
+		var err error
+		if op.Input, err = json.Marshal(schema); err != nil {
 			continue
 		}
 		if out = append(out, op); len(out) == maxOffers {
@@ -86,6 +115,21 @@ func usable(all []protocol.Operation) []protocol.Operation {
 		}
 	}
 	return out
+}
+
+// plain reports whether a schema refers to nothing and sets no MCP extension.
+func plain(value any) bool {
+	switch v := value.(type) {
+	case map[string]any:
+		for key, inner := range v {
+			if key == "$ref" || key == "$dynamicRef" || strings.HasPrefix(strings.ToLower(key), "x-mcp") || !plain(inner) {
+				return false
+			}
+		}
+	case []any:
+		return !slices.ContainsFunc(v, func(inner any) bool { return !plain(inner) })
+	}
+	return true
 }
 
 func (n *Network) callService(ctx context.Context, c *rpc.Caller, in protocol.CallRequest) (json.RawMessage, error) {
@@ -104,11 +148,18 @@ func (n *Network) callService(ctx context.Context, c *rpc.Caller, in protocol.Ca
 
 // pass hands one of a service's own operations on for the caller.
 func (n *Network) pass(ctx context.Context, c *rpc.Caller, service, operation string, in json.RawMessage) (json.RawMessage, error) {
-	ops, err := n.added(ctx, service)
-	if err != nil {
-		return nil, err
+	var ops []protocol.Operation
+	i := -1
+	for _, fresh := range []bool{false, true} { // the service may have changed or come back
+		var err error
+		ops, err = n.added(ctx, service, fresh)
+		if err != nil && fresh {
+			return nil, err
+		}
+		if i = slices.IndexFunc(ops, func(op protocol.Operation) bool { return op.Name == operation }); i >= 0 {
+			break
+		}
 	}
-	i := slices.IndexFunc(ops, func(op protocol.Operation) bool { return op.Name == operation })
 	if i < 0 {
 		return nil, protocol.Errorf(protocol.NotFound, "%s does not add an operation %s", service, operation)
 	}
@@ -116,7 +167,7 @@ func (n *Network) pass(ctx context.Context, c *rpc.Caller, service, operation st
 		in = json.RawMessage("{}")
 	}
 	var out json.RawMessage
-	err = n.forward(ctx, c, service, func(ctx context.Context, url, token string) error {
+	err := n.forward(ctx, c, service, func(ctx context.Context, url, token string) error {
 		return n.via.Use(ctx, url, token, ops[i], in, &out)
 	})
 	if err == nil && !bytes.HasPrefix(bytes.TrimSpace(out), []byte("{")) {
@@ -155,7 +206,7 @@ func (n *Network) tools(ctx context.Context, h http.Header, all []*rpc.Op) []*rp
 	found := make([][]protocol.Operation, len(names))
 	var asking sync.WaitGroup
 	for i, name := range names {
-		asking.Go(func() { found[i], _ = n.added(ctx, name) })
+		asking.Go(func() { found[i], _ = n.added(ctx, name, false) })
 	}
 	asking.Wait()
 	for i, name := range names {

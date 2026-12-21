@@ -19,6 +19,7 @@ import (
 type config struct {
 	People []person `json:"people"`
 	Apps   []string `json:"apps,omitempty"` // client identifiers of apps that may ask to sign in
+	Keys   bool     `json:"keys,omitempty"` // whether anyone else may register an identity with a key
 }
 
 type person struct {
@@ -26,7 +27,8 @@ type person struct {
 	Name string `json:"name,omitempty"`
 	// Tailscale accepts connections from these devices while they are signed
 	// in as this login. Every device must be listed, because a server that is
-	// signed in as a person would otherwise act as them.
+	// signed in as a person would otherwise act as them. A device is its name,
+	// or its Tailscale node ID, which no other device can take over later.
 	Tailscale struct {
 		Login   string   `json:"login"`
 		Devices []string `json:"devices"`
@@ -49,6 +51,7 @@ func recognise(cfg *network.Config, path string, who whoFunc, tailscale bool) er
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	locals := 0
+	cfg.People, cfg.Closed = []protocol.Identity{}, !c.Keys
 	for _, p := range c.People {
 		cfg.People = append(cfg.People, protocol.Identity{ID: p.ID, DisplayName: p.Name})
 		if p.Local {
@@ -75,7 +78,7 @@ func recognise(cfg *network.Config, path string, who whoFunc, tailscale bool) er
 func find(people []person, peer listen.Peer) string {
 	for _, p := range people {
 		if peer.Local && p.Local || !peer.Local && peer.Login != "" && strings.EqualFold(peer.Login, p.Tailscale.Login) &&
-			slices.Contains(p.Tailscale.Devices, peer.Device) {
+			(slices.Contains(p.Tailscale.Devices, peer.Device) || slices.Contains(p.Tailscale.Devices, peer.Node)) {
 			return p.ID
 		}
 	}

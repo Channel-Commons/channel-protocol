@@ -31,7 +31,8 @@ type Site struct {
 type Peer struct {
 	Local  bool   // on this machine
 	Login  string // who the device is signed in as, or "" for a device without a person
-	Device string // its name in the tailnet
+	Device string // its name in this tailnet, or its full name if it was shared from another one
+	Node   string // its identifier, which nothing else can take over
 }
 
 // Local listens for unencrypted connections. Use it on one machine only.
@@ -100,12 +101,12 @@ func Tailscale(ctx context.Context, hostname, dir string, log *slog.Logger) (*Si
 		return nil, errors.Join(err, s.Close())
 	}
 	return &Site{URL: "https://" + domains[0], Address: domains[0], Suffix: suffix, HTTP: s.HTTPClient(), listener: l, close: s.Close,
-		Who: func(ctx context.Context, remote string) (Peer, error) { return who(ctx, s, remote) }}, nil
+		Who: func(ctx context.Context, remote string) (Peer, error) { return who(ctx, s, suffix, remote) }}, nil
 }
 
 // who asks Tailscale whose device an address belongs to. Tailscale has already
 // checked that the packets come from that device.
-func who(ctx context.Context, s *tsnet.Server, remote string) (Peer, error) {
+func who(ctx context.Context, s *tsnet.Server, suffix, remote string) (Peer, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	c, err := s.LocalClient()
@@ -116,11 +117,11 @@ func who(ctx context.Context, s *tsnet.Server, remote string) (Peer, error) {
 	if err != nil {
 		return Peer{}, err
 	}
-	device, _, _ := strings.Cut(w.Node.Name, ".")
-	if w.Node.IsTagged() || w.UserProfile == nil {
-		return Peer{Device: device}, nil
+	p := Peer{Device: strings.TrimSuffix(strings.TrimSuffix(w.Node.Name, "."), "."+suffix), Node: string(w.Node.StableID)}
+	if !w.Node.IsTagged() && w.UserProfile != nil {
+		p.Login = w.UserProfile.LoginName
 	}
-	return Peer{Login: w.UserProfile.LoginName, Device: device}, nil
+	return p, nil
 }
 
 func certify(ctx context.Context, s *tsnet.Server, domain string) error {

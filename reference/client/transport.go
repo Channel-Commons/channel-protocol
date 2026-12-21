@@ -24,7 +24,10 @@ type Transport interface {
 	Call(ctx context.Context, base, bearer, op string, in, out any, onItem func(protocol.Item)) error
 }
 
-const maxResult = 64 << 20
+const (
+	maxResult      = 64 << 20
+	maxDescription = 256 << 10
+)
 
 // Direct returns a client that never follows a redirect, because a service
 // must answer at its own address.
@@ -63,6 +66,7 @@ func unreachable(err error) error {
 // REST learns each service's operations from describe.
 type REST struct {
 	HTTP *http.Client
+	Most int64 // largest answer in bytes, default 64 MiB
 	mu   sync.Mutex
 	ops  map[string]map[string]protocol.Operation
 }
@@ -161,7 +165,17 @@ func (t *REST) Use(ctx context.Context, base, bearer string, op protocol.Operati
 	if out == nil {
 		return nil
 	}
-	return json.NewDecoder(io.LimitReader(res.Body, maxResult)).Decode(out)
+	most := t.Most
+	if most == 0 {
+		most = maxResult
+	}
+	if _, ok := out.(*protocol.Description); ok {
+		most = maxDescription
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, most)).Decode(out); err != nil {
+		return protocol.Errorf(protocol.Unavailable, "the answer of the service could not be read: %v", err)
+	}
+	return nil
 }
 
 // listen gives the REST stream the same result as the MCP tool.
