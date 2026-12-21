@@ -1,0 +1,28 @@
+name: Clarify a rule
+description: Point out a passage two readers could interpret differently.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this for public text only. Do not include vulnerability details or private provider data.
+  - type: input
+    id: location
+    attributes:
+      label: Which revision and section?
+      description: Link to the exact text or identify a file, commit and heading.
+    validations:
+      required: true
+  - type: textarea
+    id: readings
+    attributes:
+      label: How do the interpretations differ?
+      description: Show the two outcomes for the same input.
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Who would need to change behavior?
+      description: Include an example or explain what remains unknown.
+    validations:
+      required: true

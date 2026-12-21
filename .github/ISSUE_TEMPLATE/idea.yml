@@ -1,0 +1,29 @@
+name: New idea
+description: Describe a problem without needing to write a specification.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search earlier discussions first. Keep examples public and synthetic.
+        Never post security reports, secrets or private data here.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Who is trying to do what?
+      description: Describe the goal and the obstacle today.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: What happens in one example?
+      description: Include the current result or workaround.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would success look like?
+      description: Describe a result another person could verify.
+    validations:
+      required: true
