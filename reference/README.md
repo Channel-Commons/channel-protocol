@@ -31,10 +31,10 @@ Add `-mcp` before a command to use MCP instead of REST. `scripts/local.sh stop` 
 
 ```sh
 go vet ./...
-go test -race ./...
+go test -race -count=1 ./...
 ```
 
-`tests` runs each [conformance case](../spec/conformance/README.md) over REST and over MCP. Test names carry the case numbers. The media cases play in real time and take about 30 seconds. `go test -short ./...` skips them.
+`tests` runs each [conformance case](../spec/conformance/README.md) over REST and over MCP. Test names carry the case numbers. `TestDraftNamesEveryField` fails when an operation has a field that [the draft](../spec/draft/messages.md) does not name, or the other way round. `-count=1` is there because Go does not notice a change in the draft. The media cases play in real time and take about 30 seconds. `go test -short ./...` skips them.
 
 ## Run it on a Tailscale network
 

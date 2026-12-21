@@ -10,6 +10,7 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be interpreted a
 | --- | --- | --- |
 | [Records](records.md) | Identities, services, channels, addresses and errors | [First exchange](../../proposals/first-exchange.md), [stream types](../../proposals/stream-types.md) |
 | [Operations](operations.md) | Every operation, with its REST and MCP form | [First exchange](../../proposals/first-exchange.md), [service operations](../../proposals/service-operations.md) |
+| [Inputs and results](messages.md) | The fields of every operation | The same as operations |
 | [Identity and access](identity-and-access.md) | Identification, proofs, tokens, ownership and grants | [Identity and access](../../proposals/identity-and-access.md), [identification](../../proposals/identification.md) |
 | [Delivery](delivery.md) | Queues, broadcasts and media | [Delivery](../../proposals/delivery.md), [channel state](../../proposals/channel-state.md), [where a channel starts](../../proposals/on-wake.md) |
 

@@ -34,7 +34,8 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
-      - run: go test -race $FLAGS ./...
+      # Go does not notice a changed draft, so never reuse an earlier result.
+      - run: go test -race -count=1 $FLAGS ./...
         env:
           FLAGS: ${{ matrix.flags }}
   mac:

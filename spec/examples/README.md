@@ -2,6 +2,31 @@
 
 Informative examples for the [unreleased draft](../draft/README.md). Names and values are invented, and `…` marks shortened values.
 
+## From an address to a stream
+
+Ben knows only `https://example.net`, and his network recognises his connection.
+
+1. `GET https://example.net/.well-known/channel` gives `"role": "network"`, and `"address": "example.net"` in `service`.
+2. `POST https://example.net/v1/tokens` with `Channel-Revision` and `{"audience": "example.net"}` gives a token for the root.
+
+   ```json
+   {"token": "eyJ…", "identity": "ben", "expires_at": "2026-12-21T12:10:00Z"}
+   ```
+
+3. `GET https://example.net/v1/services?q=film` with that token gives the cinema's record, with its `url` and `address`.
+
+   ```json
+   {"services": [{"name": "cinema", "description": "Plays films", "address": "cinema.example.net", "url": "https://cinema.example.net", "owner": "ana", "status": "online", "channels": ["…"]}]}
+   ```
+
+4. `POST https://example.net/v1/tokens` with `{"audience": "cinema.example.net"}` gives a token for the cinema.
+5. `POST https://cinema.example.net/v1/access` with `{"channel": "/film", "right": "read"}` gives the grant.
+6. `POST https://cinema.example.net/v1/connections` with `{"channel": "/film"}` gives a `url`. He opens it with the same token.
+
+With a key instead, he sends a proof in step 2.
+
+**Failure.** The token from step 2 is `unauthenticated` at the cinema, because it was issued for the root.
+
 ## Register an identity
 
 Ben creates a key and writes to the root with a proof. He has no identity yet.

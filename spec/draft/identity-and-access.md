@@ -18,7 +18,7 @@ Recognising a connection MUST give nothing except a token or a page on which the
 
 Each service and network root has an Ed25519 key. So does each identity on a network that offers `key`. A public key is written `ed25519:` followed by its 32 bytes in unpadded base64url. The identifier names a participant. Only the key proves it.
 
-Signed objects are JSON Web Tokens ([RFC 7519](https://www.rfc-editor.org/rfc/rfc7519.html)) using `alg` `EdDSA`. The `typ` header states the kind. A receiver MUST refuse a kind it did not expect. Receivers MAY allow 30 seconds of clock difference.
+Signed objects are JSON Web Tokens ([RFC 7519](https://www.rfc-editor.org/rfc/rfc7519.html)) using `alg` `EdDSA`. The `typ` header states the kind. A receiver MUST refuse a kind it did not expect, and ignores claims that it does not know. Receivers MAY allow 30 seconds of clock difference.
 
 | `typ` | Signed by | Claims |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ Services other than the root MUST NOT accept proofs.
 
 ## Tokens
 
-`issue_token` takes `audience`, a service address, and returns a token for the identity that the network recognised. A token MUST expire within 10 minutes. The root also accepts a token addressed to itself. If a token was used to ask for one of those, the new one MUST NOT outlast it.
+`issue_token` takes `audience`, a service address, and returns a [token](messages.md#issue_token) for the identity that the network recognised. A token MUST expire within 10 minutes. The root also accepts a token addressed to itself. If a token was used to ask for one of those, the new one MUST NOT outlast it.
 
 A service MUST check the signature with the network's key, the issuer, its own address as audience, and expiry. Any failure is `unauthenticated`. Expiry stops new requests. A stream needs a valid token to start and does not end when that token expires.
 

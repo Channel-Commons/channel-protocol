@@ -9,7 +9,7 @@ Every service, including the network root, MUST offer each operation of its role
 - **REST.** JSON over HTTPS. `GET` operations take input from the query string, and others from a JSON body. A name in braces is taken from the path.
 - **MCP.** Streamable HTTP at `/mcp`. Each operation is a tool with the same name. The result is the tool's structured content.
 
-Both use `Authorization: Bearer <credential>` with a credential from [identity and access](identity-and-access.md). `describe` needs none.
+Both use `Authorization: Bearer <credential>` with a credential from [identity and access](identity-and-access.md). `describe` needs none. The fields of each operation are in [inputs and results](messages.md).
 
 ## Every service
 
