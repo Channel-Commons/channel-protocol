@@ -46,15 +46,15 @@ Try: "Which channels are on the network?", then "Put the second video on the loo
 An app can also run on a server, such as one where your agents work. The server is not one of your devices in `network.json`, and should not be: everything on it would then act as you. Instead, you approve the one app from your own computer, and only that app gets a token.
 
 1. **The server must find the network by name.** Check with `curl -sI https://channel.example.ts.net/`. If the name does not resolve, turn on Tailscale's DNS there with `sudo tailscale set --accept-dns=true`, or add the network's tailnet address to `/etc/hosts`.
-2. **Add the network on the server,** as above, with a fixed port for the sign-in's reply where the app needs one.
-3. **Start the sign-in on the server** over SSH from your computer, forwarding that port. The app prints a link.
-4. **Open the link on your computer** and click Allow. The network knows you from your computer. Your browser then returns to `127.0.0.1` on that port, and SSH carries it to the app on the server.
+2. **Add the network on the server,** as in the table below.
+3. **Start the sign-in on the server** over SSH from your computer. The app prints a link.
+4. **Open the link on your computer** and click Allow. The network knows you from your computer. Your browser then goes to a `127.0.0.1` address, which is the app's own and is on the server. Codex and OpenCode ask you to paste that address. For Claude Code, forward its port over SSH, so the browser reaches it directly.
 
 | App | Add on the server | Sign in, from your computer |
 | --- | --- | --- |
 | Claude Code | `claude mcp add --transport http --scope user --callback-port 19877 channel https://channel.example.ts.net/mcp` | `ssh -t -L 19877:127.0.0.1:19877 SERVER claude`, then `/mcp`, `channel`, Authenticate |
 | Codex | `codex mcp add channel --url https://channel.example.ts.net/mcp` | `ssh -t SERVER codex mcp login channel --no-browser`. After Allow, your browser cannot open the `127.0.0.1` address it returns to. Copy that address and paste it into Codex. No forwarding needed |
-| OpenCode | `opencode mcp add channel --url https://channel.example.ts.net/mcp --global`, then add `"oauth": {"callbackPort": 19876}` to its entry in `~/.config/opencode/opencode.json` | `ssh -t -L 19876:127.0.0.1:19876 SERVER opencode mcp auth channel` |
+| OpenCode | `opencode mcp add channel --url https://channel.example.ts.net/mcp --global` | `ssh -t SERVER opencode mcp auth channel`. As with Codex, paste the `127.0.0.1` address back when it asks |
 
 The code in the reply is valid for one minute, so return to the app soon after you click Allow.
 
