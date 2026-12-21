@@ -39,7 +39,30 @@ func Local(address string) (*Site, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Site{URL: "http://" + l.Addr().String(), Address: l.Addr().String(), HTTP: &http.Client{}, listener: l, close: l.Close}, nil
+	return &Site{URL: "http://" + l.Addr().String(), Address: l.Addr().String(), HTTP: &http.Client{}, listener: FullClose(l),
+		close: func() error { return nil }}, nil // the server closes the listener
+}
+
+// FullClose makes closing a TCP connection end it even if another program has
+// inherited it. On macOS, ffmpeg can inherit a connection that is accepted
+// while it starts, and a client would then never see its stream end.
+func FullClose(l net.Listener) net.Listener { return fullClose{l} }
+
+type fullClose struct{ net.Listener }
+
+func (l fullClose) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if tcp, ok := c.(*net.TCPConn); ok {
+		return fullCloseConn{tcp}, err
+	}
+	return c, err
+}
+
+type fullCloseConn struct{ *net.TCPConn }
+
+func (c fullCloseConn) Close() error {
+	_ = c.CloseWrite()
+	return c.TCPConn.Close()
 }
 
 // Tailscale joins the tailnet as a device named hostname and serves HTTPS.

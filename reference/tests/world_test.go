@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Channel-Commons/channel-protocol/reference/client"
+	"github.com/Channel-Commons/channel-protocol/reference/listen"
 	"github.com/Channel-Commons/channel-protocol/reference/network"
 	"github.com/Channel-Commons/channel-protocol/reference/protocol"
 	"github.com/Channel-Commons/channel-protocol/reference/service"
@@ -48,6 +49,13 @@ func (s *swap) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 var stopped = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { panic(http.ErrAbortHandler) })
 
+func serveHTTP(h http.Handler) *httptest.Server {
+	server := httptest.NewUnstartedServer(h)
+	server.Listener = listen.FullClose(server.Listener)
+	server.Start()
+	return server
+}
+
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 // each runs a case over both interfaces, each time from an empty network.
@@ -58,7 +66,7 @@ func each(t *testing.T, name string, run func(w *world)) {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			t.Cleanup(cancel)
 			w := &world{t: t, ctx: ctx, mcp: via == "MCP", dir: t.TempDir(), root: &swap{}}
-			server := httptest.NewServer(w.root)
+			server := serveHTTP(w.root)
 			t.Cleanup(func() { server.CloseClientConnections(); server.Close() })
 			w.rootURL = server.URL
 			w.startRoot()
@@ -119,7 +127,7 @@ func (w *world) start(cfg service.Config) *running {
 	w.t.Helper()
 	r := &running{server: &swap{}}
 	r.server.set(stopped)
-	server := httptest.NewServer(r.server)
+	server := serveHTTP(r.server)
 	w.t.Cleanup(func() { server.CloseClientConnections(); server.Close() })
 	r.url, r.dir = server.URL, w.t.TempDir()
 	w.run(r, cfg)

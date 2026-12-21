@@ -329,9 +329,11 @@ func (p *Player) encode(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	size := fmt.Sprintf("%dx%d", width, height)
+	// The inputs describe themselves completely. Examining one would stop
+	// ffmpeg from reading the other.
 	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
-		"-thread_queue_size", "4", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", size, "-r", fmt.Sprint(rate), "-i", "pipe:3",
-		"-thread_queue_size", "64", "-f", "s16le", "-ar", fmt.Sprint(samples), "-ac", "2", "-i", "pipe:4",
+		"-probesize", "32", "-analyzeduration", "0", "-thread_queue_size", "4", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", size, "-r", fmt.Sprint(rate), "-i", "pipe:3",
+		"-probesize", "32", "-analyzeduration", "0", "-thread_queue_size", "64", "-f", "s16le", "-ar", fmt.Sprint(samples), "-ac", "2", "-i", "pipe:4",
 		"-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-crf", "21",
 		"-maxrate", "5M", "-bufsize", "5M", "-pix_fmt", "yuv420p", "-g", fmt.Sprint(rate), "-keyint_min", fmt.Sprint(rate), "-sc_threshold", "0",
 		"-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",

@@ -173,8 +173,9 @@ func (s *output) await(ctx context.Context, parts []string) error {
 	for {
 		s.mu.Lock()
 		h, changed := s.hubs[key(parts)], s.changed
+		ready := h != nil && h.latest != nil
 		s.mu.Unlock()
-		if h != nil && h.latest != nil {
+		if ready {
 			return nil
 		}
 		select {

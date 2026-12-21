@@ -2,7 +2,7 @@
 
 A network root, a service and a command-line client for the [unreleased draft](../spec/draft/README.md), revision `draft-2026-12-21.2`. Identification other than `key`, apps and `call_service` are not built yet. It exists to test the draft. It is not a product, and it has no license yet.
 
-You need Go 1.27 or newer. Media also needs `ffmpeg`, and watching needs `ffplay`, which comes with it.
+You need Go 1.27 or newer. Media also needs `ffmpeg` 6.0 or newer, and watching needs `ffplay`, which comes with it.
 
 ## Try the first exchange on one machine
 
