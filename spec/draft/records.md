@@ -34,6 +34,7 @@ An `id`, and a service `name`, MUST be 1 to 63 lowercase letters, digits or hyph
 | `delivery` | Owner | `broadcast` or `queue` |
 | `stream` | Owner | `audiovideo`, `video`, `audio` or `text` |
 | `queue_mode` | Owner | `remove` or `retain`. Required for a queue and absent for a broadcast |
+| `on_wake` | Owner | `resume`, `skip_ahead` or `restart`. Optional for a broadcast and absent for a queue. See [where a channel starts](delivery.md#where-a-channel-starts) |
 
 `audiovideo` carries picture and sound. `video` carries picture only. `audio` carries sound only. `text` carries text, including captions and application messages.
 

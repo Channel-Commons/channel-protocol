@@ -1,6 +1,6 @@
 ---
 id: on-wake
-status: in-review
+status: accepted
 ---
 
 # Where a channel starts when it wakes
@@ -90,7 +90,9 @@ This shows that the three behaviors work and that the standard answers cannot te
 
 ## Review
 
-Review is pending. The gap was found while building the three services. Nobody outside the project has seen the proposal.
+The gap was found while building the three services. No objections recorded.
+
+One correction, found while building it: the example says that Ben's app shows "Offline" from the search result alone. A record does not say whether a channel is offline. The app can show the rest of that column, and the rule is unaffected.
 
 Open questions:
 
@@ -99,6 +101,9 @@ Open questions:
 
 ## Decision
 
+2026-12-21. Neal Riley accepted this proposal before the field was built. No reasons beyond the case made above were recorded. No dissent was raised, and nobody outside the project has reviewed the design. The open questions above remain. It adds to [channel state](channel-state.md) and changes nothing decided there.
+
 ## Follow-up
 
-If accepted: the [channel record](../spec/draft/records.md#channel) and [channel state](../spec/draft/delivery.md#channel-state) rules, a new draft revision, an example, [conformance cases](../spec/conformance/README.md#channel-state), the changelog and the reference implementation. None of them has changed yet.
+- [Channel record](../spec/draft/records.md#channel) and [where a channel starts](../spec/draft/delivery.md#where-a-channel-starts), in revision `draft-2026-12-21.3`
+- [Example](../spec/examples/README.md#say-where-a-channel-starts) and [conformance cases](../spec/conformance/README.md#channel-state)

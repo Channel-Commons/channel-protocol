@@ -14,11 +14,13 @@ There are no published Channel Protocol releases.
 - Added a player that shows files from a folder on request, as a test of channel state and service operations. Services with an `input` work as before.
 - Added recognition of people from their Tailscale device, sign-in for AI apps, and `call_service`. A network without a `-config` file keeps asking for keys. [Codex and Claude Code have controlled a film](docs/integrations/2026-12-21-controlled-film-on-tailscale.md) this way.
 - Added a [player for the Mac](reference/README.md#watch-on-a-mac).
+- Added support for two draft revisions at once. Clients use the newest that both sides know.
 
 ### Protocol
 
 - Added an unreleased [draft](spec/draft/README.md) with examples and conformance cases. It covers [the first exchange](proposals/first-exchange.md), [stream types](proposals/stream-types.md), [identity and access](proposals/identity-and-access.md) and [delivery](proposals/delivery.md). All four proposals are accepted. The draft is not released.
 - Added, in revision `draft-2026-12-21.2`: [identification](proposals/identification.md) chosen by each network, [live and offline channels](proposals/channel-state.md) and [operations that a service adds](proposals/service-operations.md). All three proposals are accepted. The draft is not released. A service that follows the earlier revision would let an app decide access.
+- Added, in revision `draft-2026-12-21.3`: [where a channel starts when it wakes](proposals/on-wake.md), as an optional field `on_wake` in a channel's record. The proposal is accepted. The draft is not released. A network that follows an earlier revision refuses a registration with the field, so update networks first. Everything else works between the two revisions.
 
 There is no earlier behavior to migrate from.
 

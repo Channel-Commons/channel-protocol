@@ -95,6 +95,18 @@ Ana stopped the film. Ben's `connect` succeeds with `"state": "offline"` and no 
 
 **Failure.** Cal has no access. He gets `access_denied`, and the channel stays offline.
 
+## Say where a channel starts
+
+`GET /v1/services?q=cinema` returns the film's record, which wakes nothing.
+
+```json
+{"path": "/film", "address": "cinema.example.net/film", "delivery": "broadcast", "stream": "audiovideo", "on_wake": "resume"}
+```
+
+Ben's client tells him that after a break the film continues where it stopped. It went offline at minute 10, so he opens it 20 minutes later and sees minute 10. With `skip_ahead` he would see minute 30, and with `restart` the beginning.
+
+**Failure.** A queue with `on_wake`, or `"on_wake": "later"`, is `invalid_request`.
+
 ## Control a film through the network
 
 The cinema lists its operation `play` in `describe`.

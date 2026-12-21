@@ -26,6 +26,7 @@ Role: network root. Rules: [registration messages](../draft/operations.md#regist
 | SVC-8 | Restart the root | Identities, services and pending replies remain |
 | SVC-9 | `ana` withdraws the service | Lookup is `not_found`. `ben` cannot take the name |
 | SVC-10 | Use an unregistered service | `describe` works. Everything else is `unavailable` |
+| SVC-11 | Register a broadcast with each `on_wake` value, then one with an unknown value, then a queue with one | Search shows the first three. `invalid_request` for the others |
 
 ## Identity and access
 
@@ -78,6 +79,7 @@ Role: service. Rules: [channel state](../draft/delivery.md#channel-state).
 | STA-4 | Take the channel offline while `ben` watches | His stream ends. Opening it again waits |
 | STA-5 | Leave an on-demand channel idle, then connect with access | It wakes and plays |
 | STA-6 | Connect to the same idle channel without access, and with no credential | `access_denied` and `unauthenticated`. It stays offline |
+| STA-7 | For each `on_wake` value, let the channel go offline at a known place, look it up, wait, then open it | Looking it up wakes nothing. It starts where it went offline, where it would be by now, or at its beginning |
 
 ## Media
 

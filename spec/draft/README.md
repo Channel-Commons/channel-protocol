@@ -1,6 +1,6 @@
 # Channel Protocol draft
 
-**Revision `draft-2026-12-21.2`. Unreleased.** All seven [proposals](../../proposals/README.md) behind it are accepted. The latest are [identification](../../proposals/identification.md), [channel state](../../proposals/channel-state.md) and [service operations](../../proposals/service-operations.md). Nothing here is a published requirement. Identify a trial by the Git commit it used.
+**Revision `draft-2026-12-21.3`. Unreleased.** All eight [proposals](../../proposals/README.md) behind it are accepted. The latest is [where a channel starts when it wakes](../../proposals/on-wake.md). Nothing here is a published requirement. Identify a trial by the Git commit it used.
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be interpreted as described in BCP 14, [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119.html) and [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174.html), when they appear in capitals.
 
@@ -11,7 +11,7 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be interpreted a
 | [Records](records.md) | Identities, services, channels, addresses and errors | [First exchange](../../proposals/first-exchange.md), [stream types](../../proposals/stream-types.md) |
 | [Operations](operations.md) | Every operation, with its REST and MCP form | [First exchange](../../proposals/first-exchange.md), [service operations](../../proposals/service-operations.md) |
 | [Identity and access](identity-and-access.md) | Identification, proofs, tokens, ownership and grants | [Identity and access](../../proposals/identity-and-access.md), [identification](../../proposals/identification.md) |
-| [Delivery](delivery.md) | Queues, broadcasts and media | [Delivery](../../proposals/delivery.md), [channel state](../../proposals/channel-state.md) |
+| [Delivery](delivery.md) | Queues, broadcasts and media | [Delivery](../../proposals/delivery.md), [channel state](../../proposals/channel-state.md), [where a channel starts](../../proposals/on-wake.md) |
 
 [Worked examples](../examples/README.md) are informative. [Conformance cases](../conformance/README.md) check the rules.
 

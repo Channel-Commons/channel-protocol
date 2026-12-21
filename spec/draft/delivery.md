@@ -56,6 +56,20 @@ A service MAY wake a channel when a listener calls `connect` or opens it. It MUS
 
 `unavailable` means that something is wrong. A service MUST NOT use it for a channel that is only offline.
 
+### Where a channel starts
+
+`on_wake` in a broadcast channel's [record](records.md#channel) says where the channel starts when it goes from `offline` to `live`.
+
+| Value | The channel starts |
+| --- | --- |
+| `resume` | Where it went offline |
+| `skip_ahead` | Where it would be if it had never gone offline |
+| `restart` | At its beginning |
+
+A service whose record has `on_wake` MUST start the channel there, unless someone with `write` has chosen another place since it went offline. A service that can lose its place, for example in a restart, MUST NOT use `resume`.
+
+A client MUST NOT promise anything about the start when the field is absent or has a value that it does not know. The place is shared by everyone, so a client SHOULD NOT present `resume` as personal. A listener that opens a `live` channel joins what the others receive, whatever the value.
+
 ### Text
 
 `sse` is a `text/event-stream`. Each event has the item's `sequence` as `id` and the item as JSON data. A gap in `sequence` means items were missed. `sequence` restarts only if the service says so in `describe`.
