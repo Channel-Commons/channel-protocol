@@ -25,6 +25,8 @@ type Description struct {
 type NetworkInfo struct {
 	Name string `json:"name"`
 	Key  string `json:"key"`
+	// Identification lists the ways the network recognises people.
+	Identification []string `json:"identification,omitempty"`
 }
 
 type Interfaces struct {
@@ -173,4 +175,30 @@ type NameRequest struct {
 
 type ServiceResult struct {
 	Service Service `json:"service"`
+	// Operations are the ones the service adds itself.
+	Operations []Operation `json:"operations,omitempty"`
+}
+
+type CallRequest struct {
+	Service   string         `json:"service" jsonschema:"service name"`
+	Operation string         `json:"operation" jsonschema:"one of the operations that get_service lists"`
+	Input     map[string]any `json:"input,omitempty" jsonschema:"input of the operation"`
+}
+
+// App is an app that a person has allowed to act for them.
+type App struct {
+	ID      string    `json:"id"`
+	Name    string    `json:"name"`
+	Client  string    `json:"client"`
+	For     string    `json:"for"` // address it can use
+	Allowed time.Time `json:"allowed"`
+	Used    time.Time `json:"used"`
+}
+
+type AppList struct {
+	Apps []App `json:"apps"`
+}
+
+type AppRequest struct {
+	App string `json:"app" jsonschema:"id from list_apps"`
 }

@@ -69,7 +69,7 @@ func own[In, Out any](s *Service, name, channel, right string, readOnly bool, de
 		}
 		out, err := handle(ctx, in)
 		if !readOnly {
-			s.cfg.Log.Info("operation", "name", name, "channel", channel, "identity", c.Identity, "act", c.Act, "code", protocol.Code(err))
+			s.cfg.Log.Info("operation", "name", name, "channel", channel, "identity", c.Identity, "act", c.Act, "app", c.App, "code", protocol.Code(err))
 		}
 		return out, err
 	})

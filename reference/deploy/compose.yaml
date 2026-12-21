@@ -19,8 +19,8 @@ services:
     <<: *common
     build: {context: .., dockerfile: deploy/Dockerfile}
     container_name: channel-example-network
-    command: [channel-network, -tailscale, channel, -state, /state]
-    volumes: ["network:/state"]
+    command: [channel-network, -tailscale, channel, -config, /etc/channel/network.json, -state, /state]
+    volumes: ["network:/state", "./network.json:/etc/channel/network.json:ro"]
     mem_limit: 512m
 
   cinema:

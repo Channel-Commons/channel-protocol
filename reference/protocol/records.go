@@ -19,6 +19,10 @@ const (
 	Remove = "remove"
 	Retain = "retain"
 
+	ByKey        = "key" // ways to recognise people
+	ByConnection = "connection"
+	ByOAuth      = "oauth"
+
 	Live    = "live"
 	Offline = "offline"
 

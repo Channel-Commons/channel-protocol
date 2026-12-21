@@ -60,6 +60,7 @@ type Claims struct {
 	Audience  string `json:"aud,omitempty"`
 	Owner     string `json:"owner,omitempty"`
 	Act       string `json:"act,omitempty"`
+	App       string `json:"app,omitempty"`
 	IssuedAt  int64  `json:"iat,omitempty"`
 	ExpiresAt int64  `json:"exp,omitempty"`
 }

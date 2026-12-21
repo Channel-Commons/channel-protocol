@@ -1,0 +1,9 @@
+{
+  "people": [
+    {"id": "ana", "name": "Ana", "tailscale": {"login": "ana@example.com", "devices": ["anas-laptop"]}}
+  ],
+  "apps": [
+    "https://claude.ai/oauth/claude-code-client-metadata",
+    "https://chatgpt.com/oauth/codex/client.json"
+  ]
+}

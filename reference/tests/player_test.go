@@ -67,11 +67,16 @@ func (w *world) control(c *client.Client, s *protocol.Service, op string, in map
 	if in == nil {
 		in = map[string]any{}
 	}
+	if w.through {
+		return out, c.Root(w.ctx, "call_service", protocol.CallRequest{Service: s.Name, Operation: op, Input: in}, &out)
+	}
 	return out, c.Do(w.ctx, s, op, in, &out)
 }
 
+// must alternates between asking the service and asking the network.
 func (w *world) must(s *protocol.Service, op string, in map[string]any) media.Status {
 	w.t.Helper()
+	w.through = !w.through
 	out, err := w.control(w.ana, s, op, in)
 	w.code(op, err, "")
 	return out
@@ -242,6 +247,9 @@ func TestMediaPlayer(t *testing.T) {
 
 		_, err = w.control(w.ben, s, "player_status", nil)
 		w.code("status without access", err, protocol.AccessDenied)
+		w.through = true
+		_, err = w.control(w.ben, s, "player_status", nil)
+		w.code("status without access, through the network", err, protocol.AccessDenied)
 		w.grant(s, "ben", "/film", "read")
 		now, err := w.control(w.ben, s, "player_status", nil)
 		w.code("status", err, "")
@@ -252,17 +260,19 @@ func TestMediaPlayer(t *testing.T) {
 		same(w, "red", list.Videos[0].Title+" "+list.Videos[0].Video, "Red Red.mp4")
 		same(w, "blue", list.Videos[1].Title+" "+list.Videos[1].Video, "Blue more/Blue.mkv")
 		same(w, "sound", []bool{list.Videos[0].Sound, list.Videos[1].Sound}, []bool{true, false})
-		for _, op := range []string{"play", "pause", "stop"} {
-			_, err = w.control(w.ben, s, op, nil)
-			w.code(op+" with read only", err, protocol.AccessDenied)
+		for _, w.through = range []bool{false, true} {
+			for _, op := range []string{"play", "pause", "stop"} {
+				_, err = w.control(w.ben, s, op, nil)
+				w.code(op+" with read only", err, protocol.AccessDenied)
+			}
+			for what, in := range map[string]map[string]any{"nothing chosen": {}, "no such video": {"video": "Green"}, "a path out": {"video": "../Red.mp4"},
+				"unknown field": {"video": "Red", "speed": 2}, "past the end": {"video": "Red", "position": 99}, "before the start": {"video": "Red", "position": -1}} {
+				_, err = w.control(w.ana, s, "play", in)
+				w.code(what, err, protocol.InvalidRequest)
+			}
+			_, err = w.control(w.ana, s, "seek", map[string]any{"position": 3})
+			w.code("seek without a video", err, protocol.InvalidRequest)
 		}
-		for what, in := range map[string]map[string]any{"nothing chosen": {}, "no such video": {"video": "Green"}, "a path out": {"video": "../Red.mp4"},
-			"unknown field": {"video": "Red", "speed": 2}, "past the end": {"video": "Red", "position": 99}, "before the start": {"video": "Red", "position": -1}} {
-			_, err = w.control(w.ana, s, "play", in)
-			w.code(what, err, protocol.InvalidRequest)
-		}
-		_, err = w.control(w.ana, s, "seek", map[string]any{"position": 3})
-		w.code("seek without a video", err, protocol.InvalidRequest)
 		now, _ = w.control(w.ben, s, "player_status", nil)
 		same(w, "nothing changed", now, media.Status{State: "offline", Mode: "stopped"})
 	})

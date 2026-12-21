@@ -1,6 +1,6 @@
 # Reference implementation
 
-A network root, a service and a command-line client for the [unreleased draft](../spec/draft/README.md), revision `draft-2026-12-21.2`. Identification other than `key`, apps and `call_service` are not built yet. It exists to test the draft. It is not a product, and it has no license yet.
+A network root, a service and a command-line client for the [unreleased draft](../spec/draft/README.md), revision `draft-2026-12-21.2`. It exists to test the draft. It is not a product, and it has no license yet.
 
 You need Go 1.27 or newer. Media also needs `ffmpeg` 6.0 or newer, and watching needs `ffplay`, which comes with it.
 
@@ -44,21 +44,22 @@ Copy `deploy/` to a folder of your own first, and keep your names, accounts and 
 
 1. Put your films in a folder `videos` beside `compose.yaml`. The service can read everything in it.
 2. Set `owner` in `cinema.json` to the identity you will register.
-3. In `compose.yaml`, point the build `context` at this directory.
-4. On the server, run `docker compose up -d --build` in your folder.
-5. Run `docker compose logs` and open the Tailscale login link from each container.
-6. When both logs show `serving`, continue on another device with your own tailnet name:
+3. In `network.json`, set your login and devices, or remove `-config` from `compose.yaml` to use keys only.
+4. In `compose.yaml`, point the build `context` at this directory.
+5. On the server, run `docker compose up -d --build` in your folder.
+6. Run `docker compose logs` and open the Tailscale login link from each container.
+7. When both logs show `serving`, continue on another device with your own tailnet name:
 
 ```sh
 go build -o channel ./cmd/channel
-./channel register -network https://channel.example.ts.net -id ana
+./channel join -network https://channel.example.ts.net
 ./channel service register cinema
 ./channel call cinema list_videos
 ./channel call cinema play video="Big Buck Bunny" position=60
 ./channel watch cinema/film
 ```
 
-Register the owner's identity as soon as the network is up. The first participant to claim an identifier gets it.
+With keys only, use `register -id ana` instead of `join`, as soon as the network is up. The first participant to claim an identifier gets it.
 
 To stop, run `docker compose down`. Add `-v` to delete all identities, keys and grants, then remove the two devices from your tailnet. By default a device must sign in again after 180 days.
 
@@ -72,13 +73,32 @@ A source with a `folder` is a player. It adds the operations `list_videos`, `pla
 
 A source with an `input` always plays one file or URL. `channel describe SERVICE` lists what a service adds.
 
+## Let the network recognise people
+
+By default, everyone needs a key. With `-config`, the network also recognises people from their Tailscale device, and AI apps can sign in. See [`deploy/network.json`](deploy/network.json).
+
+- `login` is a Tailscale account and `devices` are names in your tailnet. List only devices whose programs may act as that person. A server signed in with the same account must not be on the list.
+- `apps` holds the identifiers of apps that may ask to sign in. Each is the URL of the app's own description, and the network reads no other. The example lists Claude Code and Codex.
+- On a listed device, `channel join -network URL` is enough. No key is stored.
+
+To connect an AI app that runs on a listed device:
+
+```sh
+claude mcp add --transport http --scope user channel https://channel.example.ts.net/mcp
+codex mcp add channel --url https://channel.example.ts.net/mcp
+```
+
+Start the sign-in from the app (`/mcp` in Claude Code, `codex mcp login channel`). A page of your network asks whether to allow it. The app then sees each service's operations as tools, such as `cinema__play`. It cannot give anyone access. `channel app list` and `channel app remove ID` manage what you have allowed.
+
+To try this without Tailscale, run `channel-network -local` with `{"people": [{"id": "ana", "local": true}]}`, which accepts every program on the machine.
+
 ## Where things are
 
 | Directory | Holds |
 | --- | --- |
 | `protocol` | Records, errors, keys, credentials, and operation inputs and results |
 | `rpc` | One operation table served as REST and MCP |
-| `network` | Registration, lookup, tokens and forwarding |
+| `network` | Registration, lookup, tokens, apps and forwarding |
 | `service` | Access, queues and broadcasts |
 | `queue`, `media`, `store` | Queue rules, player, ffmpeg and MP4 fragments, saved state |
 | `client`, `cmd` | Client library and programs |
@@ -88,7 +108,7 @@ A source with an `input` always plays one file or URL. `channel describe SERVICE
 
 - State is one JSON file for each process, rewritten on every change. That suits small tests only.
 - There are no limits on requests, registrations or streams for each identity. Do not expose it to the internet.
-- A lost key cannot be replaced. If a network root's state is deleted, its services refuse to use the new root until their state is deleted too.
+- A lost key cannot be replaced, but a person that the network recognises does not need one. If a network root's state is deleted, its services refuse to use the new root until their state is deleted too.
 - An `input` must have picture and sound. All channels are encoded as H.264 and AAC.
 - If an `input` fails, it starts again from the beginning.
 - A service can have one player, and it shows one video to everyone.

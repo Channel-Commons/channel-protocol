@@ -22,8 +22,16 @@ type Site struct {
 	Address  string // host name, and port if not standard
 	Suffix   string // the Tailscale network's domain, or ""
 	HTTP     *http.Client
+	Who      func(ctx context.Context, remote string) (Peer, error)
 	listener net.Listener
 	close    func() error
+}
+
+// Peer is the device at the other end of a connection.
+type Peer struct {
+	Local  bool   // on this machine
+	Login  string // who the device is signed in as, or "" for a device without a person
+	Device string // its name in the tailnet
 }
 
 // Local listens for unencrypted connections. Use it on one machine only.
@@ -40,6 +48,7 @@ func Local(address string) (*Site, error) {
 		return nil, err
 	}
 	return &Site{URL: "http://" + l.Addr().String(), Address: l.Addr().String(), HTTP: &http.Client{}, listener: FullClose(l),
+		Who:   func(context.Context, string) (Peer, error) { return Peer{Local: true}, nil },
 		close: func() error { return nil }}, nil // the server closes the listener
 }
 
@@ -90,7 +99,28 @@ func Tailscale(ctx context.Context, hostname, dir string, log *slog.Logger) (*Si
 	if err != nil {
 		return nil, errors.Join(err, s.Close())
 	}
-	return &Site{URL: "https://" + domains[0], Address: domains[0], Suffix: suffix, HTTP: s.HTTPClient(), listener: l, close: s.Close}, nil
+	return &Site{URL: "https://" + domains[0], Address: domains[0], Suffix: suffix, HTTP: s.HTTPClient(), listener: l, close: s.Close,
+		Who: func(ctx context.Context, remote string) (Peer, error) { return who(ctx, s, remote) }}, nil
+}
+
+// who asks Tailscale whose device an address belongs to. Tailscale has already
+// checked that the packets come from that device.
+func who(ctx context.Context, s *tsnet.Server, remote string) (Peer, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	c, err := s.LocalClient()
+	if err != nil {
+		return Peer{}, err
+	}
+	w, err := c.WhoIs(ctx, remote)
+	if err != nil {
+		return Peer{}, err
+	}
+	device, _, _ := strings.Cut(w.Node.Name, ".")
+	if w.Node.IsTagged() || w.UserProfile == nil {
+		return Peer{Device: device}, nil
+	}
+	return Peer{Login: w.UserProfile.LoginName, Device: device}, nil
 }
 
 func certify(ctx context.Context, s *tsnet.Server, domain string) error {

@@ -37,10 +37,12 @@ The root offers `describe`, the four queue operations on its channel `/`, and th
 | --- | --- | --- | --- |
 | `issue_token` | `POST /v1/tokens` | Proof, or a [recognised connection](identity-and-access.md#identification) | Token for one service |
 | `search` | `GET /v1/services` | Identity or service key | Services and channels matching `q`, or all |
-| `get_service` | `GET /v1/services/{name}` | Identity or service key | One service record |
+| `get_service` | `GET /v1/services/{name}` | Identity or service key | One service record, and the operations the service adds |
 | `request_access` | `POST /v1/access` | Identity | Forward to `service` |
 | `connect` | `POST /v1/connections` | Identity | Forward to `service` |
 | `call_service` | `POST /v1/calls` | Identity | Forward one of the service's own operations |
+| `list_apps` | `GET /v1/apps` | Identity | Your [apps](identity-and-access.md#apps). Only on a network that offers `oauth` |
+| `remove_app` | `POST /v1/apps/removals` | Identity | Stop renewing an app's tokens |
 
 A forwarded request MUST have the outcome of the same request sent directly. If the target cannot be reached, the root MUST answer `unavailable`. The root MUST NOT carry the content of another service's channels.
 

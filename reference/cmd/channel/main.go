@@ -26,6 +26,9 @@ const usage = `Usage: channel [-home DIR] [-mcp] COMMAND
 
 Identity
   register -network URL -id ID [-name NAME]   register on a network
+  join -network URL                           use a network that recognises this device, without a key
+  app list                                    show the apps that you allow to act for you
+  app remove ID                               stop an app from acting for you
   whoami                                      show the stored identity
 
 Services
@@ -35,7 +38,9 @@ Services
   service update URL|NAME                     register changed channels or description
   service withdraw NAME                       remove a service from the network
 
-  call SERVICE OPERATION [NAME=VALUE ...]     use an operation that the service adds
+  call [-through] SERVICE OPERATION [NAME=VALUE ...]
+                                              use an operation that the service adds, directly
+                                              or through the network
 
 Access
   access request SERVICE/CHANNEL read|write
@@ -51,11 +56,11 @@ Channels
   pull [-keep] SERVICE/CHANNEL                read the next item and consume it
 `
 
-// profile is what the client remembers between runs.
+// profile is what the client remembers between runs. After join, it has no key.
 type profile struct {
 	Network  string            `json:"network"`
 	Identity protocol.Identity `json:"identity"`
-	Key      protocol.Key      `json:"key"`
+	Key      protocol.Key      `json:"key,omitzero"`
 	// Pending is a registration that may not have finished.
 	Pending *pending `json:"pending,omitempty"`
 }
@@ -96,15 +101,18 @@ func run(ctx context.Context) error {
 	if err := store.Load(a.path, &a.p); err != nil {
 		return err
 	}
-	if args[0] == "register" {
+	switch args[0] {
+	case "register":
 		return a.register(ctx, args[1:])
+	case "join":
+		return a.join(ctx, args[1:])
 	}
 	if a.p.Identity.ID == "" {
 		return errors.New("register an identity first")
 	}
 	a.connect()
 	commands := map[string]func(context.Context, []string) error{
-		"whoami": a.whoami, "find": a.find, "describe": a.describe, "service": a.service, "access": a.access, "call": a.call,
+		"whoami": a.whoami, "find": a.find, "describe": a.describe, "service": a.service, "access": a.access, "call": a.call, "app": a.app,
 		"watch": a.watch, "listen": a.listen, "publish": a.publish, "inspect": a.inspect, "write": a.write, "pull": a.pull,
 	}
 	command, ok := commands[args[0]]
@@ -201,7 +209,67 @@ func (a *app) whoami(ctx context.Context, _ []string) error {
 	if err != nil {
 		return err
 	}
-	return show(map[string]any{"identity": a.p.Identity, "network": d.Network.Name, "entry": a.p.Network, "key": a.p.Key.Public()})
+	return show(map[string]any{"identity": a.p.Identity, "network": d.Network.Name, "entry": a.p.Network, "key": a.key()})
+}
+
+func (a *app) key() string {
+	if a.p.Key.IsZero() {
+		return "none, the network recognises this device"
+	}
+	return a.p.Key.Public()
+}
+
+func (a *app) join(ctx context.Context, args []string) error {
+	f := flags("join")
+	network := f.String("network", "", "entry URL of the network")
+	if _, err := need(f, args, 0); err != nil {
+		return err
+	}
+	if *network == "" {
+		return errors.New("join needs -network")
+	}
+	if a.p.Identity.ID != "" || !a.p.Key.IsZero() {
+		return fmt.Errorf("already registered on %s. Use another -home", a.p.Network)
+	}
+	a.p.Network = *network
+	a.connect()
+	d, err := a.c.Network(ctx)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(d.Network.Identification, protocol.ByConnection) {
+		return errors.New("this network does not recognise devices. Use register")
+	}
+	var out protocol.TokenResult
+	if err := a.c.Root(ctx, "issue_token", protocol.TokenRequest{Audience: d.Service.Address}, &out); err != nil {
+		return err
+	}
+	a.p.Identity.ID = out.Identity
+	if err := store.Save(a.path, a.p); err != nil {
+		return err
+	}
+	fmt.Printf("%s recognises this device as %s\n", d.Network.Name, out.Identity)
+	return nil
+}
+
+func (a *app) app(ctx context.Context, args []string) error {
+	args, err := need(flags("app"), args, 1)
+	if err != nil {
+		return err
+	}
+	var out protocol.AppList
+	switch {
+	case args[0] == "list":
+		err = a.c.Root(ctx, "list_apps", nil, &out)
+	case args[0] == "remove" && len(args) == 2:
+		err = a.c.Root(ctx, "remove_app", protocol.AppRequest{App: args[1]}, &out)
+	default:
+		return errors.New("wrong arguments. Run channel without arguments for help")
+	}
+	if err != nil {
+		return err
+	}
+	return show(out.Apps)
 }
 
 func (a *app) find(ctx context.Context, args []string) error {
@@ -471,7 +539,9 @@ func (a *app) pull(ctx context.Context, args []string) error {
 // call uses one of a service's own operations. Its schema says which values
 // are text.
 func (a *app) call(ctx context.Context, args []string) error {
-	args, err := need(flags("call"), args, 2)
+	f := flags("call")
+	through := f.Bool("through", false, "ask the network to pass the request on")
+	args, err := need(f, args, 2)
 	if err != nil {
 		return err
 	}
@@ -511,7 +581,12 @@ func (a *app) call(ctx context.Context, args []string) error {
 		return err
 	}
 	var out json.RawMessage
-	if err := a.c.Do(ctx, s, op.Name, in, &out); err != nil {
+	if *through {
+		err = a.c.Root(ctx, "call_service", protocol.CallRequest{Service: s.Name, Operation: op.Name, Input: in}, &out)
+	} else {
+		err = a.c.Do(ctx, s, op.Name, in, &out)
+	}
+	if err != nil {
 		return err
 	}
 	return show(out)

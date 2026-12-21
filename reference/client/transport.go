@@ -45,9 +45,11 @@ func setHeaders(r *http.Request, bearer string) {
 	if bearer != "" {
 		r.Header.Set("Authorization", "Bearer "+bearer)
 	}
-	if revision, ok := r.Context().Value(revisionKey{}).(string); ok {
-		r.Header.Set("Channel-Revision", revision)
+	revision, ok := r.Context().Value(revisionKey{}).(string)
+	if !ok {
+		revision = protocol.Revision
 	}
+	r.Header.Set("Channel-Revision", revision)
 }
 
 func unreachable(err error) error {
@@ -108,6 +110,11 @@ func (t *REST) Call(ctx context.Context, base, bearer, name string, in, out any,
 	if name == "listen" {
 		return t.listen(ctx, base, bearer, in.(protocol.ListenRequest), out.(*protocol.ItemList), onItem)
 	}
+	return t.Use(ctx, base, bearer, op, in, out)
+}
+
+// Use calls an operation that the caller already knows.
+func (t *REST) Use(ctx context.Context, base, bearer string, op protocol.Operation, in, out any) error {
 	raw, err := json.Marshal(in)
 	if err != nil {
 		return err

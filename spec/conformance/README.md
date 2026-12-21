@@ -122,5 +122,5 @@ Roles: network root and service. Rules: [identification](../draft/identity-and-a
 | SGN-5 | The app calls `decide_access`, and sends a registration message | `access_denied` both times |
 | SGN-6 | The app uses its token for the root at a service | `unauthenticated` |
 | SGN-7 | Sign in with a changed return address, a wrong verifier, or a code used twice | Refused each time. A reused code also ends the first sign-in |
-| SGN-8 | Renew twice with the same renewal token | The second attempt fails and ends the app's sign-in |
+| SGN-8 | Renew, wait until a repeat is no longer accepted, then use the first renewal token again | The second attempt fails and ends the app's sign-in |
 | SGN-9 | Remove the app, then renew | Refused |

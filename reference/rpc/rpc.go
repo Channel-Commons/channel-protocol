@@ -7,10 +7,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,14 +31,21 @@ type Caller struct {
 	Identity string // set when the caller has an identity
 	Service  string // set when the key belongs to a registered service
 	Act      string // set when someone forwarded the request
+	App      string // set when an app acts for the identity
 }
 
 // Op is one operation.
 type Op struct {
 	Info   protocol.Operation
 	Public bool
-	run    func(context.Context, *Caller, json.RawMessage) (any, error)
-	input  reflect.Type
+	// Recognised lets the operation be used without a credential from a
+	// connection that the server recognises.
+	Recognised bool
+	// Unlisted leaves the operation out of the list of MCP tools.
+	Unlisted bool
+
+	run   func(context.Context, *Caller, json.RawMessage) (any, error)
+	input reflect.Type
 }
 
 // Define describes an operation. The handler receives checked input.
@@ -70,8 +79,23 @@ func Define[In, Out any](name, method, path, description string, handle func(con
 	}
 }
 
+// Pass defines an operation whose input is checked elsewhere.
+func Pass(info protocol.Operation, handle func(context.Context, *Caller, json.RawMessage) (any, error)) *Op {
+	return &Op{Info: info, run: handle}
+}
+
 // Server serves a table of operations.
 type Server struct {
+	// Instructions tell an AI app what the MCP server is for.
+	Instructions string
+	// Tools adds MCP tools for one request, and may leave some unlisted.
+	Tools func(ctx context.Context, h http.Header, all []*Op) []*Op
+	// Recognise identifies a caller from the connection.
+	Recognise func(h http.Header) (*Caller, error)
+	// SignIn returns the URL of the document that tells apps where to sign
+	// in, or "" if they cannot.
+	SignIn func() string
+
 	Name         string
 	Ops          []*Op
 	Authenticate func(bearer string) (*Caller, error)
@@ -110,7 +134,11 @@ func (s *Server) Check(h http.Header, public bool) (*Caller, error) {
 }
 
 func (s *Server) call(ctx context.Context, op *Op, h http.Header, raw json.RawMessage) (any, error) {
-	caller, err := s.Check(h, op.Public)
+	recognise := op.Recognised && s.Recognise != nil && h.Get("Authorization") == ""
+	caller, err := s.Check(h, op.Public || recognise)
+	if err == nil && recognise {
+		caller, err = s.Recognise(h)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +156,6 @@ func (s *Server) call(ctx context.Context, op *Op, h http.Header, raw json.RawMe
 // Handler returns the REST and MCP interfaces.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	tools := mcp.NewServer(&mcp.Implementation{Name: s.Name, Version: protocol.Revision}, nil)
 	for _, op := range s.Ops {
 		if op.Info.Path != "" {
 			mux.HandleFunc(op.Info.Method+" "+op.Info.Path, func(w http.ResponseWriter, r *http.Request) { s.rest(w, r, op) })
@@ -136,16 +163,17 @@ func (s *Server) Handler() http.Handler {
 				mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { s.rest(w, r, op) })
 			}
 		}
-		tools.AddTool(Tool(op.Info.Name, op.Info),
-			func(ctx context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-				return s.tool(ctx, r, op)
-			})
 	}
+	tools := s.tools(s.Ops)
 	for pattern, h := range s.Routes {
 		mux.HandleFunc(pattern, h)
 	}
-	mux.Handle("/mcp", mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return tools },
-		&mcp.StreamableHTTPOptions{Stateless: true, MaxRequestBodyBytes: maxBody, PropagateRequestCancellation: true}))
+	mux.Handle("/mcp", s.signIn(mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		if s.Tools == nil {
+			return tools
+		}
+		return s.tools(s.Tools(r.Context(), r.Header, s.Ops))
+	}, &mcp.StreamableHTTPOptions{Stateless: true, MaxRequestBodyBytes: maxBody, PropagateRequestCancellation: true})))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && s.Channel != nil && !strings.HasPrefix(r.URL.Path, "/v1/") {
 			s.Channel(w, r)
@@ -156,11 +184,57 @@ func (s *Server) Handler() http.Handler {
 	return s.logged(mux)
 }
 
-// Tool presents an operation to an MCP client.
-func Tool(name string, op protocol.Operation) *mcp.Tool {
-	t := &mcp.Tool{Name: name, Description: op.Description, InputSchema: op.Input}
+func (s *Server) tools(ops []*Op) *mcp.Server {
+	server := mcp.NewServer(&mcp.Implementation{Name: s.Name, Version: protocol.Revision}, &mcp.ServerOptions{Instructions: s.Instructions})
+	for _, op := range ops {
+		server.AddTool(tool(op.Info), func(ctx context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return s.tool(ctx, r, op)
+		})
+	}
+	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, r mcp.Request) (mcp.Result, error) {
+			result, err := next(ctx, method, r)
+			if list, ok := result.(*mcp.ListToolsResult); ok && err == nil {
+				list.Tools = slices.DeleteFunc(slices.Clone(list.Tools), func(t *mcp.Tool) bool {
+					return slices.ContainsFunc(ops, func(op *Op) bool { return op.Unlisted && op.Info.Name == t.Name })
+				})
+			}
+			return result, err
+		}
+	})
+	return server
+}
+
+// signIn tells an app that has no valid token where to get one. Clients that
+// know this protocol send Channel-Revision and get errors as results instead.
+func (s *Server) signIn(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.SignIn != nil && r.Header.Get("Channel-Revision") == "" {
+			if where := s.SignIn(); where != "" {
+				if _, err := s.Check(r.Header, false); protocol.Code(err) == protocol.Unauthenticated {
+					challenge := fmt.Sprintf("Bearer resource_metadata=%q", where)
+					if r.Header.Get("Authorization") != "" {
+						challenge += `, error="invalid_token"`
+					}
+					w.Header().Set("WWW-Authenticate", challenge)
+					WriteJSON(w, http.StatusUnauthorized, protocol.ErrorBody{Error: protocol.AsError(err)})
+					return
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// tool presents an operation to an MCP client.
+func tool(op protocol.Operation) *mcp.Tool {
+	t := &mcp.Tool{Name: op.Name, Description: op.Description, InputSchema: op.Input}
+	readOnly := op.Method == http.MethodGet || op.Name == "listen"
 	if op.ReadOnly != nil {
-		t.Annotations = &mcp.ToolAnnotations{ReadOnlyHint: *op.ReadOnly, DestructiveHint: new(false), OpenWorldHint: new(false)}
+		readOnly = *op.ReadOnly
+	}
+	if readOnly || op.ReadOnly != nil {
+		t.Annotations = &mcp.ToolAnnotations{ReadOnlyHint: readOnly, DestructiveHint: new(false), OpenWorldHint: new(false)}
 	}
 	return t
 }

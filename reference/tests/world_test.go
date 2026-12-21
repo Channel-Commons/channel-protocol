@@ -29,7 +29,10 @@ type world struct {
 	dir     string
 	stale   time.Duration
 	life    time.Duration
-	assign  bool // the network assigns URLs
+	assign  bool          // the network assigns URLs
+	through bool          // use a service's own operations through the network
+	device  *atomic.Value // whose device connects, if the network recognises any
+	apps    []string
 	root    *swap
 	rootURL string
 	ana     *client.Client // owns the service
@@ -78,11 +81,18 @@ func each(t *testing.T, name string, run func(w *world)) {
 
 func (w *world) startRoot() {
 	n, err := network.New(network.Config{Name: testNetwork, URL: w.rootURL, Dir: w.dir, StaleAfter: w.stale, TokenLife: w.life,
-		AllowURL: !w.assign, HTTP: &http.Client{}, Log: quiet()})
+		AllowURL: !w.assign, HTTP: &http.Client{}, Log: quiet(), Apps: w.apps, RenewAgain: 500 * time.Millisecond, Identify: w.identify()})
 	if err != nil {
 		w.t.Fatal(err)
 	}
 	w.root.set(n.Handler())
+}
+
+func (w *world) identify() func(context.Context, string) (string, error) {
+	if w.device == nil {
+		return nil
+	}
+	return func(context.Context, string) (string, error) { return w.device.Load().(string), nil }
 }
 
 func (w *world) stranger() *client.Client {

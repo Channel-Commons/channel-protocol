@@ -12,7 +12,7 @@ A network decides how it recognises people, how it replaces a lost credential, a
 | `connection` | The network recognises the caller from the connection. `issue_token` needs no credential |
 | `oauth` | Apps use [MCP authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization), as described in [apps](#apps) |
 
-Recognising a connection MUST give nothing except a token or a page on which the person decides about an app. A network MUST NOT accept it for a request made by a page of another site. Every other request needs a credential.
+Recognising a connection MUST give nothing except a token or a page on which the person decides about an app. A network MUST NOT accept it for a request made by a page of another site. The request for a token MUST carry `Channel-Revision`, which such a page cannot add without permission. Every other request needs a credential.
 
 ## Keys
 
@@ -42,11 +42,13 @@ A service MUST check the signature with the network's key, the issuer, its own a
 
 ## Apps
 
-An app acts for an identity after the person has allowed it. On a network that offers `oauth`, the root is the authorization server, and each service and the root is a resource. A service MUST publish protected resource metadata that names the root. The access token is a `channel-token` whose `aud` is the address of the requested resource, with the app's name in `app`.
+An app acts for an identity after the person has allowed it. On a network that offers `oauth`, the root is the authorization server, and each service and the root is a resource. A service MUST publish protected resource metadata that names the root. At the MCP endpoint, a request that carries neither a valid token nor `Channel-Revision` gets HTTP `401` with a link to that metadata, so that an app that does not know this draft can find where to sign in. The access token is a `channel-token` whose `aud` is the address of the requested resource, with the app's name in `app`.
 
 A service MUST refuse `decide_access` with `access_denied` when the token has `app`. The root MUST refuse registration messages and changes to apps in the same way. Otherwise an app has the rights of the identity. When the root forwards a request, it MUST issue a new token that keeps `app`, and MUST NOT pass on the one it received.
 
-An identity MUST be able to list its apps and remove them. After removal, the network MUST NOT renew that app's tokens. A token already issued works until it expires.
+An identity MUST be able to list its apps and remove them. After removal, the network MUST NOT renew that app's tokens, and the root SHOULD refuse those it has issued. A service accepts one until it expires.
+
+A network MAY accept a renewal token again for a short time after its first use, because the answer may have been lost. Any later use MUST end the app's sign-in.
 
 ## Ownership
 

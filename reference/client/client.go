@@ -15,7 +15,8 @@ import (
 	"github.com/Channel-Commons/channel-protocol/reference/protocol"
 )
 
-// Client acts for one key. It needs only the network's entry URL.
+// Client acts for one key, or without a key for whoever the network recognises
+// from the connection. It needs only the network's entry URL.
 type Client struct {
 	Entry string
 	Key   protocol.Key
@@ -72,11 +73,22 @@ func (c *Client) Describe(ctx context.Context, base string) (*protocol.Descripti
 	return &d, err
 }
 
-// Root calls an operation at the network root with a proof.
+// Root calls an operation at the network root with a proof, or with a token if
+// the client has no key.
 func (c *Client) Root(ctx context.Context, op string, in, out any) error {
 	d, err := c.Network(ctx)
 	if err != nil {
 		return err
+	}
+	if c.Key.IsZero() {
+		if op == "issue_token" {
+			return c.Via.Call(ctx, c.Entry, "", op, in, out, nil)
+		}
+		token, err := c.Token(ctx, d.Service.Address)
+		if err != nil {
+			return err
+		}
+		return c.Via.Call(ctx, c.Entry, token, op, in, out, nil)
 	}
 	c.mu.Lock()
 	if time.Now().After(c.proof.until) {

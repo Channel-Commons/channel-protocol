@@ -210,9 +210,12 @@ func (s *Service) sync(ctx context.Context) bool {
 			s.cfg.Log.Error("state not saved", "error", err)
 		}
 	}
-	pinned := s.st.Network
+	replaced := s.st.Network.Key != d.Network.Key || s.st.Network.Name != d.Network.Name
+	if !replaced {
+		s.st.Network = d.Network // the ways to sign in can change
+	}
 	s.mu.Unlock()
-	if pinned != d.Network {
+	if replaced {
 		s.mu.Lock()
 		s.st.Registered = false
 		s.mu.Unlock()
@@ -279,7 +282,7 @@ func (s *Service) authenticate(bearer string) (*rpc.Caller, error) {
 	if c.Issuer != s.st.Network.Name || c.Audience != s.st.Record.Address || c.Subject == "" {
 		return nil, protocol.Errorf(protocol.Unauthenticated, "the token is for another service or network")
 	}
-	return &rpc.Caller{Identity: c.Subject, Act: c.Act}, nil
+	return &rpc.Caller{Identity: c.Subject, Act: c.Act, App: c.App}, nil
 }
 
 // Handler serves the service's interfaces.
@@ -305,6 +308,23 @@ func (s *Service) Handler() http.Handler {
 	server.Routes = map[string]http.HandlerFunc{
 		"GET /v1/queue/clips/{lease}":        func(w http.ResponseWriter, r *http.Request) { s.clip(server, w, r, false) },
 		"GET /v1/queue/clips/{lease}/stream": func(w http.ResponseWriter, r *http.Request) { s.clip(server, w, r, true) },
+	}
+	server.SignIn = func() string {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if !slices.Contains(s.st.Network.Identification, protocol.ByOAuth) {
+			return ""
+		}
+		return s.cfg.URL + rpc.ResourcePath + "/mcp"
+	}
+	for _, path := range []string{"", "/mcp"} {
+		server.Routes["GET "+rpc.ResourcePath+path] = func(w http.ResponseWriter, r *http.Request) {
+			if server.SignIn() == "" {
+				rpc.WriteError(w, protocol.Errorf(protocol.NotFound, "apps cannot sign in here"))
+				return
+			}
+			rpc.WriteResource(w, s.cfg.Name, s.cfg.URL+path, s.cfg.Network)
+		}
 	}
 	return server.Handler()
 }
@@ -398,6 +418,9 @@ func (s *Service) decideAccess(_ context.Context, c *rpc.Caller, in protocol.Acc
 	defer s.mu.Unlock()
 	if c.Identity != s.st.Record.Owner {
 		return out, protocol.Errorf(protocol.AccessDenied, "only the owner can decide access")
+	}
+	if c.App != "" {
+		return out, protocol.Errorf(protocol.AccessDenied, "an app cannot decide access. The owner must do it")
 	}
 	_, err := s.channel(in.Channel)
 	if err == nil {

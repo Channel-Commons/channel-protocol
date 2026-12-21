@@ -29,6 +29,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	local := flag.String("local", "", "loopback address, such as 127.0.0.1:8700")
 	hostname := flag.String("tailscale", "", "Tailscale device name, such as channel")
 	name := flag.String("name", "local.test", "network name when using -local")
+	people := flag.String("config", "", "JSON file that says who the network recognises and which apps may ask to sign in")
 	stale := flag.Duration("stale", 90*time.Second, "time without a heartbeat before a service is stale")
 	flag.Parse()
 
@@ -49,6 +50,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 		cfg.Name, cfg.Address = site.Suffix, site.Address
 	}
 	cfg.URL, cfg.HTTP = site.URL, site.HTTP
+	if *people != "" {
+		if err := recognise(&cfg, *people, site.Who, *hostname != ""); err != nil {
+			return err
+		}
+	}
 	n, err := network.New(cfg)
 	if err != nil {
 		return err

@@ -29,6 +29,15 @@ type Config struct {
 	AllowURL   bool          // let owners name a service URL, for local use
 	HTTP       *http.Client  // used to forward requests
 	Log        *slog.Logger
+
+	// Identify says whose connection comes from an address, or "". With it,
+	// people need no key.
+	Identify func(ctx context.Context, remote string) (string, error)
+	People   []protocol.Identity // added if they are not registered yet
+	// Apps lists the client identifiers of apps that may ask people to sign
+	// in. Each is the URL of the app's own description.
+	Apps       []string
+	RenewAgain time.Duration // how long a used renewal token still works, default 30 seconds
 }
 
 type member struct {
@@ -49,14 +58,21 @@ type state struct {
 	Services   map[string]*listing `json:"services"`
 	Queue      *queue.Queue        `json:"queue"`
 	Replies    map[string]string   `json:"replies"` // sender and message id to reply
+	Apps       map[string]*signIn  `json:"apps,omitempty"`
 }
 
 type Network struct {
 	cfg  Config
 	path string
 	via  *client.REST
+	web  *http.Client // for descriptions of apps
 	mu   sync.Mutex
 	s    state
+
+	offers  map[string]offers
+	clients map[string]*clientInfo
+	asks    map[string]*ask // waiting for a person, by hash
+	codes   map[string]*ask // by hash
 }
 
 func New(cfg Config) (*Network, error) {
@@ -66,20 +82,35 @@ func New(cfg Config) (*Network, error) {
 	if cfg.StaleAfter == 0 {
 		cfg.StaleAfter = 90 * time.Second
 	}
+	if cfg.RenewAgain == 0 {
+		cfg.RenewAgain = 30 * time.Second
+	}
 	if cfg.TokenLife == 0 || cfg.TokenLife > protocol.MaxTokenLife {
 		cfg.TokenLife = protocol.MaxTokenLife
 	}
-	n := &Network{cfg: cfg, path: filepath.Join(cfg.Dir, "network.json"), via: &client.REST{HTTP: client.Direct(cfg.HTTP)}}
+	n := &Network{cfg: cfg, path: filepath.Join(cfg.Dir, "network.json"), via: &client.REST{HTTP: client.Direct(cfg.HTTP)},
+		web: client.Direct(&http.Client{}), offers: map[string]offers{}, clients: map[string]*clientInfo{}, asks: map[string]*ask{}, codes: map[string]*ask{}}
 	n.s = state{Identities: map[string]*member{}, Services: map[string]*listing{},
-		Queue: queue.New(protocol.Remove), Replies: map[string]string{}}
+		Queue: queue.New(protocol.Remove), Replies: map[string]string{}, Apps: map[string]*signIn{}}
 	if err := store.Load(n.path, &n.s); err != nil {
 		return nil, err
 	}
 	if n.s.Key.IsZero() {
 		n.s.Key = protocol.NewKey()
 	}
+	for _, p := range cfg.People {
+		if err := protocol.CheckName("id", p.ID); err != nil {
+			return nil, err
+		}
+		if n.s.Identities[p.ID] == nil {
+			n.s.Identities[p.ID] = &member{Identity: p}
+		}
+	}
 	return n, n.save()
 }
+
+// memberKey stands in for the key of a person who has none.
+func memberKey(id string) string { return "identity:" + id }
 
 func (n *Network) save() error { return store.Save(n.path, &n.s) }
 
@@ -96,7 +127,14 @@ func (n *Network) authenticate(bearer string) (*rpc.Caller, error) {
 		if c.Audience != n.cfg.Address || c.Issuer != n.cfg.Name || m == nil {
 			return nil, protocol.Errorf(protocol.Unauthenticated, "the token is not for this network root")
 		}
-		return &rpc.Caller{Key: m.Key, Identity: m.ID}, nil
+		if c.App != "" && !n.allowedApp(m.ID, c.App) {
+			return nil, protocol.Errorf(protocol.Unauthenticated, "%s no longer allows %s", m.ID, c.App)
+		}
+		caller := &rpc.Caller{Key: m.Key, Identity: m.ID, App: c.App}
+		if caller.Key == "" {
+			caller.Key = memberKey(m.ID)
+		}
+		return caller, nil
 	}
 	c, err := protocol.Verify(bearer, protocol.ProofKind, "")
 	if err != nil {
@@ -117,6 +155,16 @@ func (n *Network) authenticate(bearer string) (*rpc.Caller, error) {
 		}
 	}
 	return caller, nil
+}
+
+// allowedApp makes removing an app take effect at once here. The lock must be held.
+func (n *Network) allowedApp(identity, app string) bool {
+	for _, s := range n.s.Apps {
+		if s.Identity == identity && s.Name == app {
+			return true
+		}
+	}
+	return false
 }
 
 func needIdentity(c *rpc.Caller) error {
@@ -142,30 +190,48 @@ func rootChannel(path string) error {
 
 // Handler serves the root.
 func (n *Network) Handler() http.Handler {
-	s := &rpc.Server{Name: n.cfg.Name, Authenticate: n.authenticate, Ready: func() error { return nil }, Log: n.cfg.Log}
+	s := &rpc.Server{Name: n.cfg.Name, Authenticate: n.authenticate, Ready: func() error { return nil }, Log: n.cfg.Log,
+		Tools: n.tools, Recognise: n.recognisedCaller, Routes: n.signInRoutes(),
+		Instructions: "A Channel network. Tools named SERVICE__OPERATION act on that service at once and for everyone who uses its channel. " +
+			"search finds services and channels. An operation that needs a right you lack is refused. request_access asks the owner for it."}
+	if n.canSignIn() {
+		s.SignIn = func() string { return n.cfg.URL + rpc.ResourcePath + "/mcp" }
+	}
 	describe := rpc.Define("describe", "GET", "/.well-known/channel", "Describe this service and its operations",
 		func(context.Context, *rpc.Caller, protocol.Empty) (protocol.Description, error) {
 			return n.describe(s), nil
 		})
 	describe.Public = true
+	token := rpc.Define("issue_token", "POST", "/v1/tokens", "Get a token for one service", n.token)
+	token.Recognised = n.cfg.Identify != nil
 	s.Ops = []*rpc.Op{
 		describe,
 		rpc.Define("write_item", "POST", "/v1/queue/items", "Send a registration message to the network", n.write),
 		rpc.Define("inspect_queue", "GET", "/v1/queue", "List replies waiting for you, without content", n.inspect),
 		rpc.Define("pull_item", "POST", "/v1/queue/pulls", "Lease your next reply", n.pull),
 		rpc.Define("ack_item", "POST", "/v1/queue/acknowledgements", "Consume a leased reply", n.ack),
-		rpc.Define("issue_token", "POST", "/v1/tokens", "Get a token for one service", n.token),
+		token,
 		rpc.Define("search", "GET", "/v1/services", "Find services and channels", n.search),
 		rpc.Define("get_service", "GET", "/v1/services/{name}", "Look up one service", n.lookup),
 		rpc.Define("request_access", "POST", "/v1/access", "Forward an access request to a service", n.forwardAccess),
 		rpc.Define("connect", "POST", "/v1/connections", "Ask a service how to receive a broadcast", n.forwardConnect),
+		rpc.Define("call_service", "POST", "/v1/calls", "Use an operation that a service adds. get_service lists them", n.callService),
+		rpc.Define("list_apps", "GET", "/v1/apps", "List the apps that you allow to act for you", n.listApps),
+		rpc.Define("remove_app", "POST", "/v1/apps/removals", "Stop an app from acting for you", n.removeApp),
 	}
-	return s.Handler()
+	return n.recognised(s.Handler())
 }
 
 func (n *Network) describe(s *rpc.Server) protocol.Description {
+	ways := []string{protocol.ByKey}
+	if n.cfg.Identify != nil {
+		ways = append(ways, protocol.ByConnection)
+	}
+	if n.canSignIn() {
+		ways = append(ways, protocol.ByOAuth)
+	}
 	d := protocol.Description{Role: "network", Revisions: []string{protocol.Revision}, Registered: true,
-		Network: protocol.NetworkInfo{Name: n.cfg.Name, Key: n.s.Key.Public()}, Key: n.s.Key.Public(),
+		Network: protocol.NetworkInfo{Name: n.cfg.Name, Key: n.s.Key.Public(), Identification: ways}, Key: n.s.Key.Public(),
 		Interfaces: protocol.Interfaces{REST: n.cfg.URL, MCP: n.cfg.URL + "/mcp"},
 		Service: protocol.Service{Name: "network", Description: "Registers identities and services", Address: n.cfg.Address,
 			URL: n.cfg.URL, Status: "online", Channels: []protocol.Channel{{Name: "Administration",
@@ -181,6 +247,9 @@ func (n *Network) write(_ context.Context, c *rpc.Caller, in protocol.WriteReque
 	var out protocol.ItemResult
 	if err := rootChannel(in.Channel); err != nil {
 		return out, err
+	}
+	if c.App != "" {
+		return out, protocol.Errorf(protocol.AccessDenied, "an app cannot register or change anything here. The person must")
 	}
 	if in.ContentBase64 != "" || len(in.Content) > 1<<20 {
 		return out, protocol.Errorf(protocol.InvalidRequest, "a registration message is JSON text of at most 1 MB")
@@ -412,15 +481,15 @@ func (n *Network) token(_ context.Context, c *rpc.Caller, in protocol.TokenReque
 			return protocol.TokenResult{}, protocol.Errorf(protocol.NotFound, "no service at %s", in.Audience)
 		}
 	}
-	return n.mint(c.Identity, in.Audience, ""), nil
+	return n.mint(c.Identity, in.Audience, "", c.App), nil
 }
 
-func (n *Network) mint(identity, audience, act string) protocol.TokenResult {
+func (n *Network) mint(identity, audience, act, app string) protocol.TokenResult {
 	now := time.Now()
 	expires := now.Add(n.cfg.TokenLife).UTC()
 	return protocol.TokenResult{Identity: identity, ExpiresAt: expires,
 		Token: n.s.Key.Sign(protocol.TokenKind, protocol.Claims{Issuer: n.cfg.Name, Subject: identity,
-			Audience: audience, Act: act, IssuedAt: now.Unix(), ExpiresAt: expires.Unix()})}
+			Audience: audience, Act: act, App: app, IssuedAt: now.Unix(), ExpiresAt: expires.Unix()})}
 }
 
 func (n *Network) search(_ context.Context, c *rpc.Caller, in protocol.SearchRequest) (protocol.ServiceList, error) {
@@ -445,9 +514,13 @@ func (n *Network) search(_ context.Context, c *rpc.Caller, in protocol.SearchReq
 	return out, nil
 }
 
-func (n *Network) lookup(_ context.Context, c *rpc.Caller, in protocol.NameRequest) (protocol.ServiceResult, error) {
+func (n *Network) lookup(ctx context.Context, c *rpc.Caller, in protocol.NameRequest) (protocol.ServiceResult, error) {
 	if err := needMember(c); err != nil {
 		return protocol.ServiceResult{}, err
+	}
+	var ops []protocol.Operation
+	if c.Service != in.Name { // a service that looks itself up may not be answering yet
+		ops, _ = n.added(ctx, in.Name)
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -455,11 +528,12 @@ func (n *Network) lookup(_ context.Context, c *rpc.Caller, in protocol.NameReque
 	if l == nil || l.Withdrawn {
 		return protocol.ServiceResult{}, protocol.Errorf(protocol.NotFound, "no service %s", in.Name)
 	}
-	return protocol.ServiceResult{Service: *n.view(l)}, nil
+	return protocol.ServiceResult{Service: *n.view(l), Operations: ops}, nil
 }
 
-// forward repeats a request at a service on behalf of the caller.
-func (n *Network) forward(ctx context.Context, c *rpc.Caller, service, op string, in, out any) error {
+// forward makes a request at a service on behalf of the caller, with a new
+// token for that service.
+func (n *Network) forward(ctx context.Context, c *rpc.Caller, service string, call func(ctx context.Context, url, token string) error) error {
 	if err := needIdentity(c); err != nil {
 		return err
 	}
@@ -469,11 +543,11 @@ func (n *Network) forward(ctx context.Context, c *rpc.Caller, service, op string
 		n.mu.Unlock()
 		return protocol.Errorf(protocol.NotFound, "no service %s", service)
 	}
-	url, token := l.URL, n.mint(c.Identity, l.Address, "network").Token
+	url, token := l.URL, n.mint(c.Identity, l.Address, "network", c.App).Token
 	n.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	err := n.via.Call(ctx, url, token, op, in, out, nil)
+	err := call(ctx, url, token)
 	if protocol.Code(err) == protocol.Unavailable {
 		n.cfg.Log.Warn("forwarding failed", "service", service, "error", err)
 		return protocol.Errorf(protocol.Unavailable, "%s cannot be used now", service)
@@ -482,11 +556,15 @@ func (n *Network) forward(ctx context.Context, c *rpc.Caller, service, op string
 }
 
 func (n *Network) forwardAccess(ctx context.Context, c *rpc.Caller, in protocol.ForwardedAccessRequest) (out protocol.GrantResult, err error) {
-	err = n.forward(ctx, c, in.Service, "request_access", protocol.AccessRequest{Channel: in.Channel, Right: in.Right}, &out)
+	err = n.forward(ctx, c, in.Service, func(ctx context.Context, url, token string) error {
+		return n.via.Call(ctx, url, token, "request_access", protocol.AccessRequest{Channel: in.Channel, Right: in.Right}, &out, nil)
+	})
 	return out, err
 }
 
 func (n *Network) forwardConnect(ctx context.Context, c *rpc.Caller, in protocol.ForwardedConnectRequest) (out protocol.Connection, err error) {
-	err = n.forward(ctx, c, in.Service, "connect", protocol.ConnectRequest{Channel: in.Channel, Parts: in.Parts}, &out)
+	err = n.forward(ctx, c, in.Service, func(ctx context.Context, url, token string) error {
+		return n.via.Call(ctx, url, token, "connect", protocol.ConnectRequest{Channel: in.Channel, Parts: in.Parts}, &out, nil)
+	})
 	return out, err
 }
