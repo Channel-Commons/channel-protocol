@@ -12,7 +12,7 @@
 
 | Question | Authoritative record | Current position |
 | --- | --- | --- |
-| Which problem and roles are in scope? | [Proposals](../proposals/README.md) | Seven proposals accepted. The example is a hypothesis |
+| Which problem and roles are in scope? | [Proposals](../proposals/README.md) | Seven proposals accepted, one [in review](../proposals/on-wake.md). The example is a hypothesis |
 | Which rules apply? | [Specification area](../spec/README.md) | Unreleased draft, revision `draft-2026-12-21.2` |
 | Which version can a provider implement? | [Release history](../CHANGELOG.md) | None |
 | What works between providers? | [Integration evidence](integrations/README.md) | Two trials. An independent AI app controlled a film. One implementation held every other role |
