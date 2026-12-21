@@ -21,8 +21,10 @@ import (
 )
 
 // videos makes two clips that a test can recognise. Brightness rises by 7 a
-// second from 90, so it tells the position. The first is red with a tone. The
-// second is blue, has another shape and frame rate, and is silent.
+// second from 90, so it tells the position. The left half is grey, because
+// converting a colour can change its brightness. The right half of the first
+// clip is red, and it has a tone. The second is blue, has another shape and
+// frame rate, and is silent.
 var videos = sync.OnceValues(func() (string, error) {
 	dir, err := os.MkdirTemp("", "channel-videos-")
 	if err != nil {
@@ -30,7 +32,7 @@ var videos = sync.OnceValues(func() (string, error) {
 	}
 	clip := func(name, size, rate string, cb, cr int, sound ...string) error {
 		args := append([]string{"-loglevel", "error", "-f", "lavfi", "-i", "color=size=" + size + ":rate=" + rate}, sound...)
-		args = append(args, "-vf", fmt.Sprintf("format=yuv420p,geq=lum='90+7*T':cb=%d:cr=%d,setparams=colorspace=bt709:range=tv", cb, cr),
+		args = append(args, "-vf", fmt.Sprintf("format=yuv420p,geq=lum='90+7*T':cb='if(lt(X,W/2),128,%d)':cr='if(lt(X,W/2),128,%d)',setparams=colorspace=bt709:range=tv", cb, cr),
 			"-t", "20", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-color_range", "tv", "-colorspace", "bt709", "-c:a", "aac", filepath.Join(dir, name))
 		out, err := exec.Command("ffmpeg", args...).CombinedOutput()
 		if err != nil {
@@ -38,13 +40,13 @@ var videos = sync.OnceValues(func() (string, error) {
 		}
 		return nil
 	}
-	if err := clip("Red.mp4", "320x180", "25", 116, 144, "-f", "lavfi", "-i", "sine=frequency=440"); err != nil {
+	if err := clip("Red.mp4", "320x180", "25", 108, 160, "-f", "lavfi", "-i", "sine=frequency=440"); err != nil {
 		return dir, err
 	}
 	if err := os.Mkdir(filepath.Join(dir, "more"), 0o700); err != nil {
 		return dir, err
 	}
-	return dir, clip("more/Blue.mkv", "160x200", "30000/1001", 144, 116)
+	return dir, clip("more/Blue.mkv", "160x200", "30000/1001", 160, 108)
 })
 
 func theater(t *testing.T, idle int) service.Config {
@@ -172,13 +174,14 @@ func (w *world) scenes(t *taping) []scene {
 		}
 		return raw
 	}
-	pictures := decode("-map", "0:v", "-vf", "crop=32:32,scale=2:2:flags=area", "-pix_fmt", "yuv420p", "-f", "rawvideo")
+	pictures := decode("-map", "0:v", "-vf", "crop=160:32,scale=4:2:flags=area", "-pix_fmt", "yuv420p", "-f", "rawvideo")
 	sound := decode("-map", "0:a", "-ac", "1", "-ar", "24000", "-f", "s16le")
-	n := len(pictures) / 6
+	const size = 4*2 + 2 + 2 // brightness, then two samples of each colour
+	n := len(pictures) / size
 	at := func(i int) (string, float64) {
-		p := pictures[i*6:]
+		p := pictures[i*size:]
 		video := "none"
-		switch cb, cr := p[4], p[5]; {
+		switch cb, cr := p[9], p[11]; {
 		case cr > 136 && cb < 124:
 			video = "red"
 		case cb > 136 && cr < 124:
