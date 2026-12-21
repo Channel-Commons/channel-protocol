@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/exec"
 	"slices"
@@ -19,13 +18,14 @@ import (
 	"crypto/rand"
 
 	"github.com/Channel-Commons/channel-protocol/reference/protocol"
+	"github.com/Channel-Commons/channel-protocol/reference/rpc"
 )
 
 const (
-	segment  = 2 * time.Second  // time between points where a listener can join
-	backlog  = 15               // fragments a listener may fall behind
-	stall    = 30 * time.Second // without output before ffmpeg is restarted
-	movflags = "movflags=+frag_keyframe+empty_moov+default_base_moof"
+	segment  = 2 * time.Second                                                     // time between points where a listener can join
+	backlog  = 15                                                                  // fragments a listener may fall behind
+	stall    = 30 * time.Second                                                    // without output before ffmpeg is restarted
+	movflags = "movflags=+frag_keyframe+empty_moov+default_base_moof+skip_trailer" // without skip_trailer, ffmpeg remembers every fragment
 )
 
 // Config describes a source. It must have both picture and sound.
@@ -250,12 +250,12 @@ func (s *Source) stop() {
 
 // Serve sends the selected parts until the listener leaves, ctx ends or the
 // source stops. An error means that nothing was sent.
-func (s *Source) Serve(ctx context.Context, w http.ResponseWriter, parts []string, timeout time.Duration) (int64, error) {
+func (s *Source) Serve(ctx context.Context, w *rpc.Stream, parts []string) error {
 	s.mu.Lock()
 	h := s.hubs[key(parts)]
 	if h == nil || h.latest == nil {
 		s.mu.Unlock()
-		return 0, protocol.Errorf(protocol.Unavailable, "the source is not playing now")
+		return protocol.Errorf(protocol.Unavailable, "the source is not playing now")
 	}
 	l := make(chan []byte, backlog)
 	h.listeners[l] = true
@@ -268,22 +268,17 @@ func (s *Source) Serve(ctx context.Context, w http.ResponseWriter, parts []strin
 	}()
 	w.Header().Set("Content-Type", Type(parts))
 	w.Header().Set("Cache-Control", "no-store")
-	control := http.NewResponseController(w)
-	var sent int64
 	for next, ok := first, true; ok; {
-		_ = control.SetWriteDeadline(time.Now().Add(timeout))
-		n, err := w.Write(next)
-		sent += int64(n)
-		if err != nil || control.Flush() != nil {
-			return sent, nil
+		if _, err := w.Write(next); err != nil {
+			return nil
 		}
 		select {
 		case <-ctx.Done():
-			return sent, nil
+			return nil
 		case next, ok = <-l:
 		}
 	}
-	return sent, nil
+	return nil
 }
 
 // Captions sends each cue at its time on the source's timeline.
@@ -320,7 +315,7 @@ func (s *Source) Captions(ctx context.Context, send func(t protocol.Timeline, at
 }
 
 // ServeFile sends a stored clip at playing speed.
-func ServeFile(ctx context.Context, w http.ResponseWriter, path string) error {
+func ServeFile(ctx context.Context, w *rpc.Stream, path string) error {
 	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-re", "-i", path,
 		"-c", "copy", "-f", "mp4", "-movflags", strings.TrimPrefix(movflags, "movflags="), "pipe:1")
 	out, err := cmd.StdoutPipe()
@@ -332,21 +327,11 @@ func ServeFile(ctx context.Context, w http.ResponseWriter, path string) error {
 	}
 	w.Header().Set("Content-Type", "video/mp4")
 	w.Header().Set("Cache-Control", "no-store")
-	_, copyErr := io.Copy(flusher{w}, out)
+	_, copyErr := io.Copy(w, out)
 	if copyErr != nil {
 		_ = cmd.Process.Kill()
 	}
 	return errors.Join(copyErr, cmd.Wait())
-}
-
-type flusher struct{ http.ResponseWriter }
-
-func (f flusher) Write(p []byte) (int, error) {
-	n, err := f.ResponseWriter.Write(p)
-	if err == nil {
-		err = http.NewResponseController(f.ResponseWriter).Flush()
-	}
-	return n, err
 }
 
 // tail keeps the end of ffmpeg's messages.

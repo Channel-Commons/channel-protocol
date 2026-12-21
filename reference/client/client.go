@@ -35,6 +35,7 @@ type cached struct {
 
 // New uses REST unless mcp is set.
 func New(entry string, key protocol.Key, httpClient *http.Client, useMCP bool) *Client {
+	httpClient = Direct(httpClient)
 	c := &Client{Entry: strings.TrimSuffix(entry, "/"), Key: key, HTTP: httpClient, tokens: map[string]cached{}}
 	if useMCP {
 		c.Via = &MCP{HTTP: httpClient}

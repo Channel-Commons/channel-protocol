@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -80,7 +81,7 @@ func (a *app) watch(ctx context.Context, args []string) error {
 			fmt.Fprintf(os.Stderr, "Received %d bytes\n", out.sent)
 		}
 	}()
-	timeline := ""
+	timeline, files := "", 0
 	for wait := time.Second; ; wait = min(2*wait, 15*time.Second) {
 		var c protocol.Connection
 		began := time.Now()
@@ -90,6 +91,9 @@ func (a *app) watch(ctx context.Context, args []string) error {
 		}
 		if err == nil {
 			if out != nil && c.Timeline.ID != timeline {
+				if *file == "-" {
+					return errors.New("the source restarted, which standard output cannot follow")
+				}
 				out.close()
 				out = nil
 			}
@@ -101,7 +105,13 @@ func (a *app) watch(ctx context.Context, args []string) error {
 					out = &output{w: os.Stdout}
 				default:
 					var disk *os.File
-					disk, err = os.Create(*file)
+					files++
+					name := *file
+					if files > 1 { // keep what was recorded before the source restarted
+						extension := filepath.Ext(name)
+						name = fmt.Sprintf("%s-%d%s", strings.TrimSuffix(name, extension), files, extension)
+					}
+					disk, err = os.Create(name)
 					out = &output{w: disk}
 				}
 				if err != nil {

@@ -53,8 +53,13 @@ type profile struct {
 	Network  string            `json:"network"`
 	Identity protocol.Identity `json:"identity"`
 	Key      protocol.Key      `json:"key"`
-	// Message is the id of a registration that may not have finished.
-	Message string `json:"message,omitempty"`
+	// Pending is a registration that may not have finished.
+	Pending *pending `json:"pending,omitempty"`
+}
+
+type pending struct {
+	Message  string            `json:"message"`
+	Identity protocol.Identity `json:"identity"`
 }
 
 type app struct {
@@ -146,25 +151,46 @@ func (a *app) register(ctx context.Context, args []string) error {
 	if a.p.Key.IsZero() {
 		a.p.Key = protocol.NewKey()
 	}
-	// Keep the key and message id first, so an interrupted run can be repeated.
-	a.p.Network, a.p.Message = *network, "register-"+*id
-	if err := store.Save(a.path, a.p); err != nil {
-		return err
+	if a.p.Pending != nil && a.p.Network != *network {
+		return fmt.Errorf("an earlier registration on %s may have succeeded. Finish it first, or use another -home", a.p.Network)
 	}
+	a.p.Network = *network
 	a.connect()
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	reply, err := a.c.Send(ctx, a.p.Message, protocol.Message{Type: "identity.register",
-		Body: protocol.MessageBody{ID: want.ID, DisplayName: want.DisplayName}})
-	if err != nil {
-		return err
+	// Finish an interrupted registration before trying anything else.
+	if a.p.Pending != nil {
+		if err := a.finish(ctx); err == nil || a.p.Pending != nil {
+			return err
+		}
 	}
-	a.p.Identity, a.p.Message = *reply.Identity, ""
+	a.p.Pending = &pending{Message: client.NewID(), Identity: want}
 	if err := store.Save(a.path, a.p); err != nil {
 		return err
 	}
-	fmt.Printf("Registered %s on %s\n", a.p.Identity.ID, a.p.Network)
-	return nil
+	return a.finish(ctx)
+}
+
+// finish sends the pending registration. Pending is cleared once the network
+// has answered, whatever the answer.
+func (a *app) finish(ctx context.Context) error {
+	want := a.p.Pending.Identity
+	reply, err := a.c.Send(ctx, a.p.Pending.Message, protocol.Message{Type: "identity.register",
+		Body: protocol.MessageBody{ID: want.ID, DisplayName: want.DisplayName}})
+	if err != nil && reply == nil {
+		return err
+	}
+	a.p.Pending = nil
+	if reply.OK {
+		a.p.Identity = *reply.Identity
+	}
+	if saveErr := store.Save(a.path, a.p); saveErr != nil {
+		return saveErr
+	}
+	if err == nil {
+		fmt.Printf("Registered %s on %s\n", a.p.Identity.ID, a.p.Network)
+	}
+	return err
 }
 
 func (a *app) whoami(ctx context.Context, _ []string) error {

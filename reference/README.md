@@ -72,7 +72,7 @@ To stop, run `docker compose -f deploy/compose.yaml down`. Add `-v` to delete al
 
 - State is one JSON file for each process, rewritten on every change. That suits small tests only.
 - There are no limits on requests, registrations or streams for each identity. Do not expose it to the internet.
-- A lost key cannot be replaced.
+- A lost key cannot be replaced. If a network root's state is deleted, its services refuse to use the new root until their state is deleted too.
 - A media source must have picture and sound. All channels are encoded as H.264 and AAC.
 - If a source fails, the film starts again from the beginning.
 - Over MCP, `listen` returns all its items in one result, so a long call with large items can exceed a client's limit.

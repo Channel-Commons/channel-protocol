@@ -109,6 +109,7 @@ func text() service.Config {
 type running struct {
 	*service.Service
 	url    string
+	dir    string
 	server *swap
 	stop   context.CancelFunc
 }
@@ -120,8 +121,8 @@ func (w *world) start(cfg service.Config) *running {
 	r.server.set(stopped)
 	server := httptest.NewServer(r.server)
 	w.t.Cleanup(func() { server.CloseClientConnections(); server.Close() })
-	r.url = server.URL
-	cfg.Network, cfg.URL, cfg.Dir, cfg.HTTP, cfg.Log = w.rootURL, server.URL, w.t.TempDir(), &http.Client{}, quiet()
+	r.url, r.dir = server.URL, w.t.TempDir()
+	cfg.Network, cfg.URL, cfg.Dir, cfg.HTTP, cfg.Log = w.rootURL, server.URL, r.dir, &http.Client{}, quiet()
 	if cfg.Heartbeat == 0 {
 		cfg.Heartbeat = 200 * time.Millisecond
 	}

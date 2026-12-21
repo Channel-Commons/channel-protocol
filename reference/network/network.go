@@ -69,7 +69,7 @@ func New(cfg Config) (*Network, error) {
 	if cfg.TokenLife == 0 || cfg.TokenLife > protocol.MaxTokenLife {
 		cfg.TokenLife = protocol.MaxTokenLife
 	}
-	n := &Network{cfg: cfg, path: filepath.Join(cfg.Dir, "network.json"), via: &client.REST{HTTP: cfg.HTTP}}
+	n := &Network{cfg: cfg, path: filepath.Join(cfg.Dir, "network.json"), via: &client.REST{HTTP: client.Direct(cfg.HTTP)}}
 	n.s = state{Identities: map[string]*member{}, Services: map[string]*listing{},
 		Queue: queue.New(protocol.Remove), Replies: map[string]string{}}
 	if err := store.Load(n.path, &n.s); err != nil {

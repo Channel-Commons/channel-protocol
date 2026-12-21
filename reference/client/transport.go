@@ -24,6 +24,16 @@ type Transport interface {
 	Call(ctx context.Context, base, bearer, op string, in, out any, onItem func(protocol.Item)) error
 }
 
+const maxResult = 64 << 20
+
+// Direct returns a client that never follows a redirect, because a service
+// must answer at its own address.
+func Direct(h *http.Client) *http.Client {
+	direct := *h
+	direct.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &direct
+}
+
 type revisionKey struct{}
 
 // WithRevision asks for a revision in calls made with the context.
@@ -83,6 +93,10 @@ func (t *REST) operation(ctx context.Context, base, name string) (protocol.Opera
 	if !ok {
 		return op, protocol.Errorf(protocol.NotFound, "the service has no operation %s", name)
 	}
+	// The table comes from the service. It must not lead anywhere else.
+	if name != "listen" && (!strings.HasPrefix(op.Path, "/") || op.Method != http.MethodGet && op.Method != http.MethodPost) {
+		return op, protocol.Errorf(protocol.Unavailable, "the service describes %s in a way that cannot be used", name)
+	}
 	return op, nil
 }
 
@@ -140,7 +154,7 @@ func (t *REST) Call(ctx context.Context, base, bearer, name string, in, out any,
 	if out == nil {
 		return nil
 	}
-	return json.NewDecoder(res.Body).Decode(out)
+	return json.NewDecoder(io.LimitReader(res.Body, maxResult)).Decode(out)
 }
 
 // listen gives the REST stream the same result as the MCP tool.
@@ -229,7 +243,7 @@ func (t *MCP) open(ctx context.Context, base, bearer string) (*mcpSession, error
 			}
 		}})
 	session, err := c.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: base + "/mcp", DisableStandaloneSSE: true, MaxRetries: -1,
-		HTTPClient: &http.Client{Transport: bearerTransport{next, bearer}}}, nil)
+		HTTPClient: Direct(&http.Client{Transport: bearerTransport{next, bearer}})}, nil)
 	if err != nil {
 		return nil, unreachable(err)
 	}

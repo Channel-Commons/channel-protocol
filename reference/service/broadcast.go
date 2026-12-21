@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,7 +21,8 @@ const (
 	backlog      = 64               // text items a listener may fall behind
 	writeTimeout = 15 * time.Second // for one write to a listener
 	keepAlive    = 15 * time.Second
-	publishedCap = 10000
+	publishedCap = 10000 // after this many, forget the ids of old items
+	remember     = 24 * time.Hour
 )
 
 func (s *Service) publish(_ context.Context, c *rpc.Caller, in protocol.PublishRequest) (protocol.ItemResult, error) {
@@ -59,7 +61,7 @@ func (s *Service) send(path string, item protocol.Item) (protocol.Item, error) {
 		if old != nil {
 			found := *old
 			found.Writer, _, _ = strings.Cut(found.Writer, " ")
-			return found, nil
+			return found, s.save() // the first attempt may have failed here
 		}
 	}
 	s.st.Sequences[path]++
@@ -68,13 +70,14 @@ func (s *Service) send(path string, item protocol.Item) (protocol.Item, error) {
 	item.WrittenAt = time.Now().UTC()
 	if item.Timeline == "" {
 		if len(seen) >= publishedCap {
-			clear(seen)
+			for id, old := range seen {
+				if time.Since(old.Item.WrittenAt) > remember {
+					delete(seen, id)
+				}
+			}
 		}
 		queue.Remember(seen, digest, item)
 		item.Writer, _, _ = strings.Cut(item.Writer, " ")
-	}
-	if err := s.save(); err != nil {
-		return protocol.Item{}, err
 	}
 	for l := range s.listeners[path] {
 		select {
@@ -85,7 +88,7 @@ func (s *Service) send(path string, item protocol.Item) (protocol.Item, error) {
 		}
 	}
 	item.Content = ""
-	return item, nil
+	return item, s.save()
 }
 
 func (s *Service) join(path string) *listener {
@@ -215,52 +218,47 @@ func (s *Service) openStream(server *rpc.Server, w http.ResponseWriter, r *http.
 	ctx, cancel := s.hold(r.Context(), c.Identity, ch.Path, protocol.Read)
 	defer cancel()
 	start := time.Now()
-	var sent int64
+	stream := rpc.NewStream(ctx, w, writeTimeout)
+	defer stream.Close()
 	if ch.Stream == protocol.Text {
-		sent = s.sendText(ctx, w, ch.Path)
-	} else {
-		sent, err = s.sources[ch.Source].Serve(ctx, w, parts, writeTimeout)
-		if err != nil {
-			rpc.WriteError(w, err)
-			return
-		}
+		s.sendText(ctx, stream, ch.Path)
+	} else if err := s.sources[ch.Source].Serve(ctx, stream, parts); err != nil {
+		rpc.WriteError(w, err)
+		return
 	}
 	s.cfg.Log.Info("stream ended", "identity", c.Identity, "channel", ch.Path, "parts", strings.Join(parts, ","),
-		"bytes", sent, "seconds", int(time.Since(start).Seconds()))
+		"bytes", stream.Sent, "seconds", int(time.Since(start).Seconds()))
 }
 
-func (s *Service) sendText(ctx context.Context, w http.ResponseWriter, path string) (sent int64) {
+func (s *Service) sendText(ctx context.Context, w *rpc.Stream, path string) {
 	l := s.join(path)
 	defer s.leave(path, l)
-	control := http.NewResponseController(w)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	write := func(text string) bool {
-		_ = control.SetWriteDeadline(time.Now().Add(writeTimeout))
-		n, err := fmt.Fprint(w, text)
-		sent += int64(n)
-		return err == nil && control.Flush() == nil
+		_, err := io.WriteString(w, text)
+		return err == nil
 	}
 	if !write(": joined\n\n") {
-		return sent
+		return
 	}
 	tick := time.NewTicker(keepAlive)
 	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			return sent
+			return
 		case <-tick.C:
 			if !write(": waiting\n\n") {
-				return sent
+				return
 			}
 		case item, ok := <-l.items:
 			if !ok {
-				return sent
+				return
 			}
 			raw, err := json.Marshal(item)
 			if err != nil || !write(fmt.Sprintf("id: %d\ndata: %s\n\n", item.Sequence, raw)) {
-				return sent
+				return
 			}
 		}
 	}
@@ -273,18 +271,22 @@ func (s *Service) clip(server *rpc.Server, w http.ResponseWriter, r *http.Reques
 		rpc.WriteError(w, err)
 		return
 	}
-	entry, err := s.leasedClip(c.Identity, r.PathValue("lease"))
+	entry, channel, err := s.leasedClip(c.Identity, r.PathValue("lease"))
 	if err != nil {
 		rpc.WriteError(w, err)
 		return
 	}
+	ctx, cancel := s.hold(r.Context(), c.Identity, channel, protocol.Read)
+	defer cancel()
+	stream := rpc.NewStream(ctx, w, writeTimeout)
+	defer stream.Close()
 	path := filepath.Join(s.cfg.Dir, entry.Blob)
 	if paced {
 		if !media.Streamable(entry.Item.MediaType) {
 			rpc.WriteError(w, protocol.Errorf(protocol.InvalidRequest, "this clip can only be downloaded"))
 			return
 		}
-		if err := media.ServeFile(r.Context(), w, path); err != nil {
+		if err := media.ServeFile(ctx, stream, path); err != nil {
 			s.cfg.Log.Warn("clip stream ended early", "error", err)
 		}
 		return
@@ -299,10 +301,10 @@ func (s *Service) clip(server *rpc.Server, w http.ResponseWriter, r *http.Reques
 	w.Header().Set("Content-Type", entry.Item.MediaType)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	http.ServeContent(w, r, "", entry.Item.WrittenAt, f)
+	http.ServeContent(stream, r, "", entry.Item.WrittenAt, f)
 }
 
-func (s *Service) leasedClip(identity, lease string) (*queue.Entry, error) {
+func (s *Service) leasedClip(identity, lease string) (*queue.Entry, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for path, q := range s.st.Queues {
@@ -310,8 +312,8 @@ func (s *Service) leasedClip(identity, lease string) (*queue.Entry, error) {
 			continue
 		}
 		if e, err := q.Leased(identity, lease, time.Now()); err == nil && e.Blob != "" {
-			return e, nil
+			return e, path, nil
 		}
 	}
-	return nil, protocol.Errorf(protocol.NotFound, "no clip is leased to you there")
+	return nil, "", protocol.Errorf(protocol.NotFound, "no clip is leased to you there")
 }

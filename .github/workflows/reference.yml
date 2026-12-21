@@ -9,9 +9,17 @@ permissions:
 
 jobs:
   test:
-    name: Test the reference implementation
+    name: Test the reference implementation (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: text
+            flags: -short
+          - part: media
+            flags: -run Media|Program
     defaults:
       run:
         working-directory: reference
@@ -26,4 +34,6 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
-      - run: go test -race ./...
+      - run: go test -race $FLAGS ./...
+        env:
+          FLAGS: ${{ matrix.flags }}

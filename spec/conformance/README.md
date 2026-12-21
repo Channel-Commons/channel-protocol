@@ -43,6 +43,7 @@ Role: service. Rules: [tokens](../draft/identity-and-access.md#tokens), [grants]
 | ACC-7 | `ben` decides access | `access_denied` |
 | ACC-8 | `ben` asks through the root | Same grant as asking directly |
 | ACC-9 | Ask through the root while the service is stopped | `unavailable` |
+| ACC-10 | Ask through the root about a service that describes an operation at another host | `unavailable`. The other host receives nothing |
 | REV-1 | Send an unknown revision | `unsupported_revision` with the supported list |
 | INP-1 | Send an unknown input field | `invalid_request` |
 
@@ -79,3 +80,4 @@ Role: service. Rules: [media](../draft/delivery.md#media), [timelines](../draft/
 | MED-6 | Stop the source | `unavailable`, then recovery with a new timeline |
 | MED-7 | Pull a clip, break the transfer, and do not acknowledge | The item is delivered again |
 | MED-8 | Pull a clip by download and by stream, then acknowledge | Both transfers work. Only acknowledging consumes it |
+| MED-9 | Withdraw access from a listener that reads slowly, and during a clip | Both transfers end within 5 seconds |

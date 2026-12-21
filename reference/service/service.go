@@ -174,7 +174,7 @@ func (s *Service) Run(ctx context.Context) {
 func (s *Service) sync(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	d, err := s.link.Network(ctx)
+	d, err := s.link.Describe(ctx, s.cfg.Network) // never cached, so a replaced root is noticed
 	if err != nil {
 		s.cfg.Log.Warn("network root not reachable", "error", err)
 		return s.registered()
@@ -189,8 +189,12 @@ func (s *Service) sync(ctx context.Context) bool {
 	pinned := s.st.Network
 	s.mu.Unlock()
 	if pinned != d.Network {
-		s.cfg.Log.Error("the network root has another name or key than before, ignoring it")
-		return s.registered()
+		s.mu.Lock()
+		s.st.Registered = false
+		s.mu.Unlock()
+		s.cfg.Log.Error("the network root has another name or key than before, so its identities cannot be checked. " +
+			"If the network was replaced on purpose, delete this service's state and register it again")
+		return true // nothing to wait for, so check at the heartbeat's pace
 	}
 	err = s.link.Root(ctx, "write_item", protocol.WriteRequest{Channel: "/", ID: client.NewID(),
 		Content: string(mustJSON(protocol.Message{Type: "service.heartbeat", Body: protocol.MessageBody{Name: s.cfg.Name}}))}, nil)
@@ -457,7 +461,7 @@ func (s *Service) write(_ context.Context, c *rpc.Caller, in protocol.WriteReque
 		return out, err
 	}
 	if old != nil {
-		return protocol.ItemResult{Item: *old}, nil
+		return protocol.ItemResult{Item: *old}, s.save() // the first attempt may have failed here
 	}
 	e := queue.Entry{Item: protocol.Item{ID: in.ID, Writer: c.Identity, MediaType: in.MediaType, Content: in.Content, Size: len(in.Content)}}
 	if in.ContentBase64 != "" {

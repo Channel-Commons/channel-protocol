@@ -67,7 +67,7 @@ A refusal has `"ok": false` and an `error`. Only the addressed key can inspect o
 
 ## Retries
 
-`write_item` and `publish` take an `id` chosen by the client. If the same sender repeats an `id` with the same content, the service MUST NOT add a second item. For a registration message, the network MUST offer the original reply again. The same `id` with other content is `conflict`.
+`write_item` and `publish` take an `id` chosen by the client. If the same sender repeats an `id` with the same content, the service MUST NOT add a second item. For a registration message, the network MUST offer the original reply again. The same `id` with other content is `conflict`. A service MAY forget the `id` of a broadcast item after 24 hours.
 
 `describe`, `search`, `get_service`, `list_access`, `inspect_queue`, `connect` and `issue_token` are safe to repeat. Repeating `request_access` returns the current grant. Repeating `ack_item` for a lease already acknowledged succeeds. For `pull_item`, see [lost replies](delivery.md#lost-replies).
 
