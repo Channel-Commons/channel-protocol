@@ -1,0 +1,80 @@
+// Package listen opens a server on a local address or as its own Tailscale
+// device, and provides the matching HTTP client.
+package listen
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"tailscale.com/tsnet"
+)
+
+// Site is where a server answers.
+type Site struct {
+	URL      string // base URL
+	Address  string // host name, and port if not standard
+	Suffix   string // the Tailscale network's domain, or ""
+	HTTP     *http.Client
+	listener net.Listener
+	close    func() error
+}
+
+// Local listens for unencrypted connections. Use it on one machine only.
+func Local(address string) (*Site, error) {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+		return nil, fmt.Errorf("%s is not a loopback address. Use Tailscale to reach other machines", address)
+	}
+	l, err := net.Listen("tcp", address)
+	if err != nil {
+		return nil, err
+	}
+	return &Site{URL: "http://" + l.Addr().String(), Address: l.Addr().String(), HTTP: &http.Client{}, listener: l, close: l.Close}, nil
+}
+
+// Tailscale joins the tailnet as a device named hostname and serves HTTPS.
+// The first time, it logs a link that a person must open.
+func Tailscale(ctx context.Context, hostname, dir string, log *slog.Logger) (*Site, error) {
+	s := &tsnet.Server{Hostname: hostname, Dir: filepath.Join(dir, "tailscale"),
+		UserLogf: func(format string, args ...any) { log.Info("tailscale", "message", fmt.Sprintf(format, args...)) }}
+	if _, err := s.Up(ctx); err != nil {
+		return nil, errors.Join(err, s.Close())
+	}
+	domains := s.CertDomains()
+	if len(domains) == 0 {
+		return nil, errors.Join(errors.New("HTTPS is not enabled for this tailnet"), s.Close())
+	}
+	name, suffix, _ := strings.Cut(domains[0], ".")
+	if name != hostname {
+		return nil, errors.Join(fmt.Errorf("the tailnet named this device %s because %s is taken", name, hostname), s.Close())
+	}
+	l, err := s.ListenTLS("tcp", ":443")
+	if err != nil {
+		return nil, errors.Join(err, s.Close())
+	}
+	return &Site{URL: "https://" + domains[0], Address: domains[0], Suffix: suffix, HTTP: s.HTTPClient(), listener: l, close: s.Close}, nil
+}
+
+// Serve runs until ctx ends.
+func (s *Site) Serve(ctx context.Context, h http.Handler, log *slog.Logger) error {
+	server := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
+		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn)}
+	stop := context.AfterFunc(ctx, func() { server.Close() })
+	defer stop()
+	log.Info("serving", "url", s.URL)
+	err := server.Serve(s.listener)
+	if errors.Is(err, http.ErrServerClosed) {
+		err = nil
+	}
+	return errors.Join(err, s.close())
+}

@@ -1,0 +1,37 @@
+# A network root and one service. Each joins your tailnet as its own device.
+# No ports are published on the host.
+name: channel
+
+x-common: &common
+  image: channel-reference:local
+  restart: unless-stopped
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "3"}
+
+services:
+  network:
+    <<: *common
+    build: {context: .., dockerfile: deploy/Dockerfile}
+    container_name: channel-network
+    command: [channel-network, -tailscale, channel, -state, /state]
+    volumes: ["network:/state"]
+    mem_limit: 512m
+
+  jarvis:
+    <<: *common
+    container_name: channel-jarvis
+    command: [channel-service, -tailscale, -config, /etc/channel/jarvis.json, -network, channel, -state, /state]
+    volumes: ["jarvis:/state"]
+    mem_limit: 1g
+    cpus: 2
+    depends_on: [network]
+
+volumes:
+  network:
+  jarvis:

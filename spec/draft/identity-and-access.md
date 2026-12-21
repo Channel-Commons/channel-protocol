@@ -30,7 +30,7 @@ A service MUST check the signature with the network's key, the issuer, its own a
 
 ## Ownership
 
-A service cannot be registered without an owner. The service process signs a consent naming its owner and its name, and shows it in `describe` while unregistered. The owner sends it in `service.register`.
+A service cannot be registered without an owner. The service process signs a consent naming its owner and its name, and shows it in `describe` while unregistered. Once registered, `describe` shows the registered record, and adds `offered` if the service now offers something else that its owner has not yet registered. The owner sends it in `service.register`.
 
 The network MUST refuse with `access_denied` when the sender has no identity, when the consent was not signed by the key it names, or when it names another owner. One identity can own many services.
 

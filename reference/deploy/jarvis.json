@@ -1,0 +1,22 @@
+{
+  "name": "jarvis",
+  "description": "Broadcasts Big Buck Bunny, read from the Internet Archive. (c) 2008 Blender Foundation, www.bigbuckbunny.org, CC BY 3.0",
+  "owner": "neal",
+  "channels": [
+    {
+      "name": "Video",
+      "description": "Big Buck Bunny on a loop, with sound",
+      "path": "/video",
+      "delivery": "broadcast",
+      "stream": "audiovideo",
+      "source": "film",
+      "access": {"read": "ask"}
+    }
+  ],
+  "sources": {
+    "film": {
+      "input": "https://archive.org/download/BigBuckBunny_124/Content/big_buck_bunny_720p_surround.mp4",
+      "loop": true
+    }
+  }
+}

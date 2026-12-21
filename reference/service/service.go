@@ -1,0 +1,529 @@
+// Package service implements a service: its access rules, channels and link to
+// the network.
+package service
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Channel-Commons/channel-protocol/reference/client"
+	"github.com/Channel-Commons/channel-protocol/reference/media"
+	"github.com/Channel-Commons/channel-protocol/reference/protocol"
+	"github.com/Channel-Commons/channel-protocol/reference/queue"
+	"github.com/Channel-Commons/channel-protocol/reference/rpc"
+	"github.com/Channel-Commons/channel-protocol/reference/store"
+)
+
+// ChannelConfig is a channel, who may use it and what feeds it.
+type ChannelConfig struct {
+	protocol.Channel
+	Access Policy `json:"access"`
+	Source string `json:"source,omitempty"` // name of a media source
+}
+
+type Config struct {
+	Name        string                  `json:"name"`
+	Description string                  `json:"description"`
+	Owner       string                  `json:"owner"`
+	Channels    []ChannelConfig         `json:"channels"`
+	Sources     map[string]media.Config `json:"sources,omitempty"`
+
+	Network   string        `json:"-"` // entry URL of the network root
+	URL       string        `json:"-"` // where this service answers
+	Dir       string        `json:"-"`
+	Heartbeat time.Duration `json:"-"` // default 30 seconds
+	HTTP      *http.Client  `json:"-"`
+	Log       *slog.Logger  `json:"-"`
+}
+
+type state struct {
+	Key        protocol.Key               `json:"key"`
+	Network    protocol.NetworkInfo       `json:"network"`
+	Record     protocol.Service           `json:"record"`
+	Registered bool                       `json:"registered"`
+	Grants     map[string]*protocol.Grant `json:"grants"`
+	Queues     map[string]*queue.Queue    `json:"queues"`
+	Sequences  map[string]int64           `json:"sequences"`
+	Published  map[string]queue.Seen      `json:"published"`
+}
+
+type Service struct {
+	cfg     Config
+	path    string
+	link    *client.Client
+	ops     []*rpc.Op
+	sources map[string]*media.Source
+
+	mu        sync.Mutex
+	st        state
+	listeners map[string]map[*listener]bool
+}
+
+type listener struct{ items chan protocol.Item }
+
+func New(cfg Config) (*Service, error) {
+	if err := protocol.CheckName("service name", cfg.Name); err != nil {
+		return nil, err
+	}
+	if err := protocol.CheckName("owner", cfg.Owner); err != nil {
+		return nil, err
+	}
+	if cfg.Heartbeat == 0 {
+		cfg.Heartbeat = 30 * time.Second
+	}
+	s := &Service{cfg: cfg, path: filepath.Join(cfg.Dir, "service.json"), sources: map[string]*media.Source{},
+		listeners: map[string]map[*listener]bool{}}
+	if err := protocol.CheckChannels(s.channels()); err != nil {
+		return nil, err
+	}
+	s.st = state{Grants: map[string]*protocol.Grant{}, Queues: map[string]*queue.Queue{},
+		Sequences: map[string]int64{}, Published: map[string]queue.Seen{}}
+	if err := store.Load(s.path, &s.st); err != nil {
+		return nil, err
+	}
+	if s.st.Key.IsZero() {
+		s.st.Key = protocol.NewKey()
+	}
+	for name, c := range cfg.Sources {
+		s.sources[name] = media.New(name, c, cfg.Log)
+	}
+	for _, c := range cfg.Channels {
+		for _, policy := range []string{c.Access.of(protocol.Read), c.Access.of(protocol.Write)} {
+			if policy != Open && policy != Ask && policy != Closed {
+				return nil, fmt.Errorf("channel %s: unknown access policy %q", c.Path, policy)
+			}
+		}
+		switch isMedia := c.Delivery == protocol.Broadcast && c.Stream != protocol.Text; {
+		case isMedia && s.sources[c.Source] == nil:
+			return nil, fmt.Errorf("channel %s needs a source", c.Path)
+		case c.Delivery == protocol.Queue && c.Source != "":
+			return nil, fmt.Errorf("queue %s cannot have a source", c.Path)
+		case c.Source != "" && s.sources[c.Source] == nil:
+			return nil, fmt.Errorf("channel %s names an unknown source", c.Path)
+		}
+		if c.Delivery == protocol.Queue {
+			if q := s.st.Queues[c.Path]; q == nil {
+				s.st.Queues[c.Path] = queue.New(c.QueueMode)
+			} else {
+				q.Mode = c.QueueMode
+			}
+		}
+	}
+	s.link = client.New(cfg.Network, s.st.Key, cfg.HTTP, false)
+	return s, s.save()
+}
+
+func (s *Service) save() error { return store.Save(s.path, &s.st) }
+
+func (s *Service) channels() []protocol.Channel {
+	var out []protocol.Channel
+	for _, c := range s.cfg.Channels {
+		out = append(out, c.Channel)
+	}
+	return out
+}
+
+func (s *Service) channel(path string) (*ChannelConfig, error) {
+	for i := range s.cfg.Channels {
+		if s.cfg.Channels[i].Path == path {
+			return &s.cfg.Channels[i], nil
+		}
+	}
+	return nil, protocol.Errorf(protocol.NotFound, "%s has no channel %s", s.cfg.Name, path)
+}
+
+// Run follows the service's registration and runs its sources until ctx ends.
+func (s *Service) Run(ctx context.Context) {
+	for _, src := range s.sources {
+		go src.Run(ctx)
+	}
+	for _, c := range s.cfg.Channels {
+		if c.Source != "" && c.Stream == protocol.Text {
+			go s.sources[c.Source].Captions(ctx, func(t protocol.Timeline, at float64, text string) {
+				if _, err := s.send(c.Path, protocol.Item{ID: client.NewID(), Writer: s.cfg.Owner, MediaType: "text/plain",
+					Content: text, Timeline: t.ID, MediaTime: &at}); err != nil {
+					s.cfg.Log.Error("caption not sent", "error", err)
+				}
+			})
+		}
+	}
+	for {
+		wait := min(2*time.Second, s.cfg.Heartbeat)
+		if s.sync(ctx) {
+			wait = s.cfg.Heartbeat
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
+}
+
+// sync asks the network for this service's registration and sends a heartbeat.
+func (s *Service) sync(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	d, err := s.link.Network(ctx)
+	if err != nil {
+		s.cfg.Log.Warn("network root not reachable", "error", err)
+		return s.registered()
+	}
+	s.mu.Lock()
+	if s.st.Network.Key == "" {
+		s.st.Network = d.Network
+		if err := s.save(); err != nil {
+			s.cfg.Log.Error("state not saved", "error", err)
+		}
+	}
+	pinned := s.st.Network
+	s.mu.Unlock()
+	if pinned != d.Network {
+		s.cfg.Log.Error("the network root has another name or key than before, ignoring it")
+		return s.registered()
+	}
+	err = s.link.Root(ctx, "write_item", protocol.WriteRequest{Channel: "/", ID: client.NewID(),
+		Content: string(mustJSON(protocol.Message{Type: "service.heartbeat", Body: protocol.MessageBody{Name: s.cfg.Name}}))}, nil)
+	var record *protocol.Service
+	if err == nil {
+		record, err = s.link.Find(ctx, s.cfg.Name)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	was := s.st.Registered
+	switch protocol.Code(err) {
+	case "":
+		s.st.Record = *record
+		s.st.Registered = record.Owner == s.cfg.Owner
+	case protocol.NotFound, protocol.AccessDenied:
+		s.st.Registered = false
+	default:
+		s.cfg.Log.Warn("registration not checked", "error", err)
+		return was
+	}
+	if was != s.st.Registered {
+		s.cfg.Log.Info("registration changed", "registered", s.st.Registered, "owner", s.st.Record.Owner)
+	}
+	if err := s.save(); err != nil {
+		s.cfg.Log.Error("state not saved", "error", err)
+	}
+	return s.st.Registered
+}
+
+func mustJSON(v any) []byte {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return raw
+}
+
+func (s *Service) registered() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.st.Registered
+}
+
+func (s *Service) ready() error {
+	if !s.registered() {
+		return protocol.Errorf(protocol.Unavailable, "%s is not registered on its network", s.cfg.Name)
+	}
+	return nil
+}
+
+func (s *Service) authenticate(bearer string) (*rpc.Caller, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := protocol.Verify(bearer, protocol.TokenKind, s.st.Network.Key)
+	if err != nil {
+		return nil, err
+	}
+	if c.Issuer != s.st.Network.Name || c.Audience != s.st.Record.Address || c.Subject == "" {
+		return nil, protocol.Errorf(protocol.Unauthenticated, "the token is for another service or network")
+	}
+	return &rpc.Caller{Identity: c.Subject, Act: c.Act}, nil
+}
+
+// Handler serves the service's interfaces.
+func (s *Service) Handler() http.Handler {
+	describe := rpc.Define("describe", "GET", "/.well-known/channel", "Describe this service and its operations", s.describe)
+	describe.Public = true
+	s.ops = []*rpc.Op{
+		describe,
+		rpc.Define("request_access", "POST", "/v1/access", "Ask for read or write access to a channel", s.requestAccess),
+		rpc.Define("list_access", "GET", "/v1/access", "List your grants, or all grants if you own the service", s.listAccess),
+		rpc.Define("decide_access", "POST", "/v1/access/decisions", "Owner only: grant, refuse or withdraw access", s.decideAccess),
+		rpc.Define("connect", "POST", "/v1/connections", "Learn where and how to receive a broadcast", s.connect),
+		rpc.Define("listen", "", "", "Receive items from a text broadcast as they are sent", s.listen),
+		rpc.Define("publish", "POST", "/v1/broadcast/items", "Send an item to a text broadcast", s.publish),
+		rpc.Define("inspect_queue", "GET", "/v1/queue", "List queue items without their content", s.inspect),
+		rpc.Define("write_item", "POST", "/v1/queue/items", "Add an item to a queue", s.write),
+		rpc.Define("pull_item", "POST", "/v1/queue/pulls", "Lease the next queue item", s.pull),
+		rpc.Define("ack_item", "POST", "/v1/queue/acknowledgements", "Consume a leased queue item", s.ack),
+	}
+	server := &rpc.Server{Name: s.cfg.Name, Ops: s.ops, Authenticate: s.authenticate, Ready: s.ready, Log: s.cfg.Log}
+	server.Channel = func(w http.ResponseWriter, r *http.Request) { s.openStream(server, w, r) }
+	server.Routes = map[string]http.HandlerFunc{
+		"GET /v1/queue/clips/{lease}":        func(w http.ResponseWriter, r *http.Request) { s.clip(server, w, r, false) },
+		"GET /v1/queue/clips/{lease}/stream": func(w http.ResponseWriter, r *http.Request) { s.clip(server, w, r, true) },
+	}
+	return server.Handler()
+}
+
+func (s *Service) describe(ctx context.Context, _ *rpc.Caller, _ protocol.Empty) (protocol.Description, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := protocol.Description{Role: "service", Revisions: []string{protocol.Revision}, Network: s.st.Network,
+		Key: s.st.Key.Public(), Registered: s.st.Registered,
+		Interfaces: protocol.Interfaces{REST: s.cfg.URL, MCP: s.cfg.URL + "/mcp"},
+		Service: protocol.Service{Name: s.cfg.Name, Description: s.cfg.Description, URL: s.cfg.URL,
+			Owner: s.cfg.Owner, Channels: s.channels()}}
+	if s.st.Registered {
+		offered := d.Service
+		d.Service = s.st.Record
+		if !matches(offered, d.Service) {
+			d.Offered = &offered
+		}
+	} else if s.st.Network.Name != "" {
+		d.Consent = s.st.Key.Sign(protocol.ConsentKind, protocol.Claims{Key: s.st.Key.Public(),
+			Audience: s.st.Network.Name, Subject: s.cfg.Name, Owner: s.cfg.Owner})
+	}
+	for _, op := range s.ops {
+		info := op.Info
+		if info.Name == "listen" {
+			info.Method, info.Path = "GET", "{channel}"
+		}
+		d.Operations = append(d.Operations, info)
+	}
+	return d, nil
+}
+
+// matches reports whether the owner has registered what this process offers.
+func matches(offered, record protocol.Service) bool {
+	channels := slices.Clone(record.Channels)
+	for i := range channels {
+		channels[i].Address = ""
+	}
+	return offered.Description == record.Description && slices.Equal(offered.Channels, channels)
+}
+
+func (s *Service) requestAccess(_ context.Context, c *rpc.Caller, in protocol.AccessRequest) (protocol.GrantResult, error) {
+	ch, err := s.channel(in.Channel)
+	if err == nil {
+		err = checkRight(in.Right)
+	}
+	if err != nil {
+		return protocol.GrantResult{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g := protocol.Grant{Identity: c.Identity, Channel: in.Channel, Right: in.Right, Status: "granted"}
+	if c.Identity == s.st.Record.Owner {
+		return protocol.GrantResult{Grant: g}, nil
+	}
+	old := s.current(c.Identity, in.Channel, in.Right)
+	if old != nil && old.Status != "expired" {
+		return protocol.GrantResult{Grant: *old}, nil
+	}
+	switch policy := ch.Access.of(in.Right); {
+	case policy == Closed: // not stored, so a later change of policy applies
+		g.Status = "refused"
+		return protocol.GrantResult{Grant: g}, nil
+	case policy == Ask || old != nil:
+		g.Status = "pending"
+	}
+	s.st.Grants[grantKey(c.Identity, in.Channel, in.Right)] = &g
+	s.cfg.Log.Info("access requested", "identity", c.Identity, "channel", in.Channel, "right", in.Right, "status", g.Status, "act", c.Act)
+	return protocol.GrantResult{Grant: g}, s.save()
+}
+
+func (s *Service) listAccess(_ context.Context, c *rpc.Caller, in protocol.AccessList) (protocol.GrantList, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := protocol.GrantList{Grants: []protocol.Grant{}}
+	for _, stored := range s.st.Grants {
+		g := s.current(stored.Identity, stored.Channel, stored.Right)
+		if (c.Identity == s.st.Record.Owner || g.Identity == c.Identity) && (in.Channel == "" || g.Channel == in.Channel) {
+			out.Grants = append(out.Grants, *g)
+		}
+	}
+	slices.SortFunc(out.Grants, func(a, b protocol.Grant) int {
+		return strings.Compare(grantKey(a.Identity, a.Channel, a.Right), grantKey(b.Identity, b.Channel, b.Right))
+	})
+	return out, nil
+}
+
+func (s *Service) decideAccess(_ context.Context, c *rpc.Caller, in protocol.AccessDecision) (protocol.GrantResult, error) {
+	var out protocol.GrantResult
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c.Identity != s.st.Record.Owner {
+		return out, protocol.Errorf(protocol.AccessDenied, "only the owner can decide access")
+	}
+	_, err := s.channel(in.Channel)
+	if err == nil {
+		err = checkRight(in.Right)
+	}
+	if err == nil {
+		err = protocol.CheckName("identity", in.Identity)
+	}
+	if err != nil {
+		return out, err
+	}
+	if in.Identity == s.st.Record.Owner {
+		return out, protocol.Errorf(protocol.InvalidRequest, "the owner always has access")
+	}
+	g := &protocol.Grant{Identity: in.Identity, Channel: in.Channel, Right: in.Right}
+	switch in.Decision {
+	case "grant":
+		g.Status = "granted"
+		if in.ExpiresIn < 0 || in.ExpiresIn > 10*365*24*3600 {
+			return out, protocol.Errorf(protocol.InvalidRequest, "expires_in is out of range")
+		}
+		if in.ExpiresIn > 0 {
+			t := time.Now().Add(time.Duration(in.ExpiresIn) * time.Second).UTC()
+			g.ExpiresAt = &t
+		}
+	case "refuse":
+		g.Status = "refused"
+	case "withdraw":
+		g.Status = "withdrawn"
+	default:
+		return out, protocol.Errorf(protocol.InvalidRequest, "decision must be grant, refuse or withdraw")
+	}
+	s.st.Grants[grantKey(in.Identity, in.Channel, in.Right)] = g
+	s.cfg.Log.Info("access decided", "identity", in.Identity, "channel", in.Channel, "right", in.Right, "status", g.Status)
+	return protocol.GrantResult{Grant: *g}, s.save()
+}
+
+// queueFor checks the channel and the right. The lock must be held.
+func (s *Service) queueFor(c *rpc.Caller, path, right string) (*queue.Queue, error) {
+	ch, err := s.channel(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.allowed(c.Identity, path, right); err != nil {
+		return nil, err
+	}
+	if ch.Delivery != protocol.Queue {
+		return nil, protocol.Errorf(protocol.InvalidRequest, "%s is a broadcast, not a queue", path)
+	}
+	return s.st.Queues[path], nil
+}
+
+func (s *Service) inspect(_ context.Context, c *rpc.Caller, in protocol.InspectRequest) (protocol.ItemList, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	q, err := s.queueFor(c, in.Channel, protocol.Read)
+	if err != nil {
+		return protocol.ItemList{}, err
+	}
+	limit, err := queue.Limit(in.Limit)
+	if err != nil {
+		return protocol.ItemList{}, err
+	}
+	return protocol.ItemList{Items: q.Inspect(c.Identity, limit, time.Now())}, nil
+}
+
+func (s *Service) write(_ context.Context, c *rpc.Caller, in protocol.WriteRequest) (protocol.ItemResult, error) {
+	var out protocol.ItemResult
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	q, err := s.queueFor(c, in.Channel, protocol.Write)
+	if err != nil {
+		return out, err
+	}
+	if (in.Content == "") == (in.ContentBase64 == "") {
+		return out, protocol.Errorf(protocol.InvalidRequest, "give either content or content_base64")
+	}
+	ch, _ := s.channel(in.Channel)
+	if (ch.Stream == protocol.Text) != (in.Content != "") {
+		return out, protocol.Errorf(protocol.InvalidRequest, "a %s queue takes %s", ch.Stream,
+			map[bool]string{true: "content", false: "content_base64"}[ch.Stream == protocol.Text])
+	}
+	digest := queue.Digest(in.Content, in.ContentBase64, in.MediaType)
+	old, err := queue.Retry(q.Seen, c.Identity, in.ID, digest)
+	if err != nil {
+		return out, err
+	}
+	if old != nil {
+		return protocol.ItemResult{Item: *old}, nil
+	}
+	e := queue.Entry{Item: protocol.Item{ID: in.ID, Writer: c.Identity, MediaType: in.MediaType, Content: in.Content, Size: len(in.Content)}}
+	if in.ContentBase64 != "" {
+		raw, err := base64.StdEncoding.DecodeString(in.ContentBase64)
+		if err != nil {
+			return out, protocol.Errorf(protocol.InvalidRequest, "content_base64 is not valid base64")
+		}
+		if in.MediaType == "" {
+			return out, protocol.Errorf(protocol.InvalidRequest, "bytes need a media_type")
+		}
+		e.Item.Size = len(raw)
+		e.Blob = "blob-" + client.NewID()
+		if err := os.WriteFile(filepath.Join(s.cfg.Dir, e.Blob), raw, 0o600); err != nil {
+			return out, err
+		}
+	} else if in.MediaType == "" {
+		e.Item.MediaType = "text/plain"
+	}
+	out.Item = q.Add(e)
+	queue.Remember(q.Seen, digest, out.Item)
+	return out, s.save()
+}
+
+func (s *Service) pull(_ context.Context, c *rpc.Caller, in protocol.PullRequest) (protocol.PullResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	q, err := s.queueFor(c, in.Channel, protocol.Read)
+	if err != nil {
+		return protocol.PullResult{}, err
+	}
+	life, err := queue.Life(in.LeaseSeconds)
+	if err != nil {
+		return protocol.PullResult{}, err
+	}
+	e, lease, expires := q.Pull(c.Identity, life, time.Now())
+	if e == nil {
+		return protocol.PullResult{}, nil
+	}
+	item := e.Item
+	if e.Blob != "" {
+		item.URL = s.st.Record.URL + "/v1/queue/clips/" + lease
+		if media.Streamable(item.MediaType) {
+			item.StreamURL = item.URL + "/stream"
+		}
+	}
+	return protocol.PullResult{Item: &item, Lease: lease, LeaseExpiresAt: &expires}, s.save()
+}
+
+func (s *Service) ack(_ context.Context, c *rpc.Caller, in protocol.AckRequest) (protocol.AckResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	q, err := s.queueFor(c, in.Channel, protocol.Read)
+	if err != nil {
+		return protocol.AckResult{}, err
+	}
+	gone, err := q.Ack(c.Identity, in.Lease, time.Now())
+	if err != nil {
+		return protocol.AckResult{}, err
+	}
+	if err := s.save(); err != nil {
+		return protocol.AckResult{}, err
+	}
+	if gone != nil && gone.Blob != "" {
+		if err := os.Remove(filepath.Join(s.cfg.Dir, gone.Blob)); err != nil {
+			s.cfg.Log.Warn("clip not deleted", "error", err)
+		}
+	}
+	return protocol.AckResult{Consumed: true}, nil
+}

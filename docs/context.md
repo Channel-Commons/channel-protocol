@@ -1,6 +1,6 @@
 # Current project context
 
-**Next action.** Build a reference implementation of the [draft](../spec/draft/README.md) and run its [conformance cases](../spec/conformance/README.md). Neal has not yet accepted the four proposals behind it.
+**Next action.** Run the [reference implementation](../reference/README.md) between two machines and record the result. It passes the draft's [conformance cases](../spec/conformance/README.md) on one machine. Neal has not yet accepted the four proposals behind it.
 
 ## What is settled
 

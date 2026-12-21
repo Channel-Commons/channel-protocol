@@ -1,0 +1,24 @@
+{
+  "name": "helpdesk",
+  "description": "Takes questions and broadcasts the answers",
+  "owner": "ana",
+  "channels": [
+    {
+      "name": "Questions",
+      "description": "Send a question. Only the owner reads them",
+      "path": "/questions",
+      "delivery": "queue",
+      "stream": "text",
+      "queue_mode": "remove",
+      "access": {"write": "open"}
+    },
+    {
+      "name": "Answers",
+      "description": "Follow the public answers",
+      "path": "/answers",
+      "delivery": "broadcast",
+      "stream": "text",
+      "access": {"read": "open"}
+    }
+  ]
+}

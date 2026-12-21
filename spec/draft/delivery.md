@@ -51,7 +51,7 @@ A client that does not support the transport MUST NOT open the URL. Opening it n
 
 ### Media
 
-`http-fmp4` is one HTTP response containing fragmented MP4. It begins with the initialization section and then the next fragment that can be decoded without earlier ones. It continues until the listener leaves, access ends or the source fails. If the source is not running, `connect` and opening the URL give `unavailable`.
+`http-fmp4` is one HTTP response containing fragmented MP4. It begins with the initialization section and then a fragment that can be decoded without earlier ones. That fragment SHOULD be the most recent one, so a listener starts at once and at most a few seconds behind. It continues until the listener leaves, access ends or the source fails. If the source is not running, `connect` and opening the URL give `unavailable`.
 
 `parts` selects from what the channel carries. For `audiovideo` it can be `video`, `audio` or both, separated by a comma. The default is everything. The service MUST send only the selected parts. Asking for a part that the channel does not carry is `invalid_request`.
 

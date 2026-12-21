@@ -8,6 +8,10 @@ There are no published Channel Protocol releases.
 
 - Added the proposal process, contributor guidance, research library, checks and release rehearsal.
 
+### Reference implementation
+
+- Added a [network root, service and client](reference/README.md) for testing the draft. It has no version of its own yet.
+
 ### Protocol
 
 - Added an unreleased [draft](spec/draft/README.md) with examples and conformance cases. It covers [the first exchange](proposals/first-exchange.md), [stream types](proposals/stream-types.md), [identity and access](proposals/identity-and-access.md) and [delivery](proposals/delivery.md). All four proposals are in review. There is no earlier behavior to migrate from.

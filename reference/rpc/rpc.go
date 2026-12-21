@@ -1,0 +1,276 @@
+// Package rpc offers one table of operations through REST and MCP, so that both
+// interfaces share input checks, results and errors.
+package rpc
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"reflect"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/Channel-Commons/channel-protocol/reference/protocol"
+)
+
+const maxBody = 32 << 20
+
+// Caller is who a request comes from, once its credential has been checked.
+type Caller struct {
+	Key      string // set when a proof was used
+	Identity string // set when the caller has an identity
+	Service  string // set when the key belongs to a registered service
+	Act      string // set when someone forwarded the request
+}
+
+// Op is one operation.
+type Op struct {
+	Info   protocol.Operation
+	Public bool
+	run    func(context.Context, *Caller, json.RawMessage) (any, error)
+	input  reflect.Type
+}
+
+// Define describes an operation. The handler receives checked input.
+func Define[In, Out any](name, method, path, description string, handle func(context.Context, *Caller, In) (Out, error)) *Op {
+	schema, err := jsonschema.For[In](nil)
+	if err != nil {
+		panic(err)
+	}
+	raw, err := json.Marshal(schema)
+	if err != nil {
+		panic(err)
+	}
+	return &Op{
+		Info:  protocol.Operation{Name: name, Description: description, Method: method, Path: path, Input: raw},
+		input: reflect.TypeFor[In](),
+		run: func(ctx context.Context, c *Caller, raw json.RawMessage) (any, error) {
+			var in In
+			if len(bytes.TrimSpace(raw)) == 0 {
+				raw = json.RawMessage("{}")
+			}
+			d := json.NewDecoder(bytes.NewReader(raw))
+			d.DisallowUnknownFields()
+			if err := d.Decode(&in); err != nil {
+				return nil, protocol.Errorf(protocol.InvalidRequest, "input is not valid: %s", strings.TrimPrefix(err.Error(), "json: "))
+			}
+			if _, err := d.Token(); !errors.Is(err, io.EOF) {
+				return nil, protocol.Errorf(protocol.InvalidRequest, "input has extra data")
+			}
+			return handle(ctx, c, in)
+		},
+	}
+}
+
+// Server serves a table of operations.
+type Server struct {
+	Name         string
+	Ops          []*Op
+	Authenticate func(bearer string) (*Caller, error)
+	// Ready refuses non-public operations until the service can be used.
+	Ready func() error
+	// Channel handles GET requests for channel paths.
+	Channel func(w http.ResponseWriter, r *http.Request)
+	// Routes adds other REST paths.
+	Routes map[string]http.HandlerFunc
+	Log    *slog.Logger
+}
+
+type emitKey struct{}
+
+// Emit sends an item to an MCP caller while its call is still running.
+func Emit(ctx context.Context, item protocol.Item) {
+	if emit, ok := ctx.Value(emitKey{}).(func(protocol.Item)); ok {
+		emit(item)
+	}
+}
+
+// Check applies the revision, readiness and credential rules.
+func (s *Server) Check(h http.Header, public bool) (*Caller, error) {
+	if want := h.Get("Channel-Revision"); want != "" && want != protocol.Revision {
+		return nil, &protocol.Error{Code: protocol.UnsupportedRevision,
+			Message: "this service does not support that revision", Supported: []string{protocol.Revision}}
+	}
+	if public {
+		return &Caller{}, nil
+	}
+	if err := s.Ready(); err != nil {
+		return nil, err
+	}
+	bearer, _ := strings.CutPrefix(h.Get("Authorization"), "Bearer ")
+	return s.Authenticate(bearer)
+}
+
+func (s *Server) call(ctx context.Context, op *Op, h http.Header, raw json.RawMessage) (any, error) {
+	caller, err := s.Check(h, op.Public)
+	if err != nil {
+		return nil, err
+	}
+	out, err := op.run(ctx, caller, raw)
+	if err != nil {
+		var known *protocol.Error
+		if !errors.As(err, &known) {
+			s.Log.Error("operation failed", "operation", op.Info.Name, "error", err)
+		}
+		return nil, err
+	}
+	return out, nil
+}
+
+// Handler returns the REST and MCP interfaces.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	tools := mcp.NewServer(&mcp.Implementation{Name: s.Name, Version: protocol.Revision}, nil)
+	for _, op := range s.Ops {
+		if op.Info.Path != "" {
+			mux.HandleFunc(op.Info.Method+" "+op.Info.Path, func(w http.ResponseWriter, r *http.Request) { s.rest(w, r, op) })
+			if op.Info.Name == "describe" {
+				mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { s.rest(w, r, op) })
+			}
+		}
+		tools.AddTool(&mcp.Tool{Name: op.Info.Name, Description: op.Info.Description, InputSchema: op.Info.Input},
+			func(ctx context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				return s.tool(ctx, r, op)
+			})
+	}
+	for pattern, h := range s.Routes {
+		mux.HandleFunc(pattern, h)
+	}
+	mux.Handle("/mcp", mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return tools },
+		&mcp.StreamableHTTPOptions{Stateless: true, MaxRequestBodyBytes: maxBody, PropagateRequestCancellation: true}))
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && s.Channel != nil && !strings.HasPrefix(r.URL.Path, "/v1/") {
+			s.Channel(w, r)
+			return
+		}
+		WriteError(w, protocol.Errorf(protocol.NotFound, "no operation at %s %s", r.Method, r.URL.Path))
+	})
+	return s.logged(mux)
+}
+
+func (s *Server) rest(w http.ResponseWriter, r *http.Request, op *Op) {
+	raw, err := readInput(w, r, op)
+	var out any
+	if err == nil {
+		out, err = s.call(r.Context(), op, r.Header, raw)
+	}
+	if err != nil {
+		WriteError(w, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) tool(ctx context.Context, r *mcp.CallToolRequest, op *Op) (*mcp.CallToolResult, error) {
+	var h http.Header
+	if r.Extra != nil {
+		h = r.Extra.Header
+	}
+	if token := r.Params.GetProgressToken(); token != nil {
+		sent := 0.0
+		ctx = context.WithValue(ctx, emitKey{}, func(item protocol.Item) {
+			raw, _ := json.Marshal(item)
+			sent++
+			// The result repeats every item, so a lost notification loses nothing.
+			_ = r.Session.NotifyProgress(ctx, &mcp.ProgressNotificationParams{ProgressToken: token, Progress: sent, Message: string(raw)})
+		})
+	}
+	out, err := s.call(ctx, op, h, r.Params.Arguments)
+	if err != nil {
+		out = protocol.ErrorBody{Error: protocol.AsError(err)}
+	}
+	raw, jsonErr := json.Marshal(out)
+	if jsonErr != nil {
+		return nil, jsonErr
+	}
+	return &mcp.CallToolResult{IsError: err != nil, StructuredContent: json.RawMessage(raw),
+		Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}}, nil
+}
+
+// readInput takes input from the body, or from the query and path for GET.
+func readInput(w http.ResponseWriter, r *http.Request, op *Op) (json.RawMessage, error) {
+	if op.Info.Method != http.MethodGet {
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+		if err != nil {
+			return nil, protocol.Errorf(protocol.InvalidRequest, "the body could not be read or is too large")
+		}
+		return raw, nil
+	}
+	kinds := map[string]reflect.Kind{}
+	for i := range op.input.NumField() {
+		f := op.input.Field(i)
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		kinds[name] = f.Type.Kind()
+	}
+	in := map[string]any{}
+	for name, values := range r.URL.Query() {
+		if len(values) != 1 {
+			return nil, protocol.Errorf(protocol.InvalidRequest, "%s was given more than once", name)
+		}
+		in[name] = values[0]
+		if kinds[name] == reflect.Int {
+			n, err := strconv.Atoi(values[0])
+			if err != nil {
+				return nil, protocol.Errorf(protocol.InvalidRequest, "%s must be a whole number", name)
+			}
+			in[name] = n
+		}
+	}
+	for name := range kinds {
+		if v := r.PathValue(name); v != "" {
+			in[name] = v
+		}
+	}
+	return json.Marshal(in)
+}
+
+func WriteJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func WriteError(w http.ResponseWriter, err error) {
+	e := protocol.AsError(err)
+	if e.Code == protocol.Unauthenticated {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+	}
+	WriteJSON(w, e.Status(), protocol.ErrorBody{Error: e})
+}
+
+// logged records each request without its query, body or credentials.
+func (s *Server) logged(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		c := &counter{ResponseWriter: w, status: http.StatusOK}
+		defer func() {
+			s.Log.Info("request", "method", r.Method, "path", r.URL.Path, "status", c.status,
+				"bytes", c.bytes, "ms", time.Since(start).Milliseconds())
+		}()
+		next.ServeHTTP(c, r)
+	})
+}
+
+type counter struct {
+	http.ResponseWriter
+	status int
+	bytes  int64
+}
+
+func (c *counter) WriteHeader(status int) { c.status = status; c.ResponseWriter.WriteHeader(status) }
+func (c *counter) Write(p []byte) (int, error) {
+	n, err := c.ResponseWriter.Write(p)
+	c.bytes += int64(n)
+	return n, err
+}
+func (c *counter) Flush()                      { _ = http.NewResponseController(c.ResponseWriter).Flush() }
+func (c *counter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
