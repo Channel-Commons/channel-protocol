@@ -122,7 +122,14 @@ func (w *world) start(cfg service.Config) *running {
 	server := httptest.NewServer(r.server)
 	w.t.Cleanup(func() { server.CloseClientConnections(); server.Close() })
 	r.url, r.dir = server.URL, w.t.TempDir()
-	cfg.Network, cfg.URL, cfg.Dir, cfg.HTTP, cfg.Log = w.rootURL, server.URL, r.dir, &http.Client{}, quiet()
+	w.run(r, cfg)
+	w.t.Cleanup(func() { r.stop() })
+	return r
+}
+
+func (w *world) run(r *running, cfg service.Config) {
+	w.t.Helper()
+	cfg.Network, cfg.URL, cfg.Dir, cfg.HTTP, cfg.Log = w.rootURL, r.url, r.dir, &http.Client{}, quiet()
 	if cfg.Heartbeat == 0 {
 		cfg.Heartbeat = 200 * time.Millisecond
 	}
@@ -136,8 +143,17 @@ func (w *world) start(cfg service.Config) *running {
 	done := make(chan struct{})
 	go func() { s.Run(ctx); close(done) }()
 	r.stop = func() { cancel(); <-done; r.server.set(stopped) }
-	w.t.Cleanup(r.stop)
-	return r
+}
+
+// restart runs the service again from its saved state.
+func (w *world) restart(r *running, cfg service.Config) {
+	w.t.Helper()
+	r.stop()
+	w.run(r, cfg)
+	w.until("the service is open again", func() bool {
+		d, err := w.stranger().Describe(w.ctx, r.url)
+		return err == nil && d.Registered
+	})
 }
 
 // offer reads the registration message that a service proposes.

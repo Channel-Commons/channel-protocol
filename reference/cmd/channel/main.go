@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -33,6 +34,8 @@ Services
   service register URL|NAME                   become the owner of a service that names you
   service update URL|NAME                     register changed channels or description
   service withdraw NAME                       remove a service from the network
+
+  call SERVICE OPERATION [NAME=VALUE ...]     use an operation that the service adds
 
 Access
   access request SERVICE/CHANNEL read|write
@@ -101,7 +104,7 @@ func run(ctx context.Context) error {
 	}
 	a.connect()
 	commands := map[string]func(context.Context, []string) error{
-		"whoami": a.whoami, "find": a.find, "describe": a.describe, "service": a.service, "access": a.access,
+		"whoami": a.whoami, "find": a.find, "describe": a.describe, "service": a.service, "access": a.access, "call": a.call,
 		"watch": a.watch, "listen": a.listen, "publish": a.publish, "inspect": a.inspect, "write": a.write, "pull": a.pull,
 	}
 	command, ok := commands[args[0]]
@@ -463,4 +466,53 @@ func (a *app) pull(ctx context.Context, args []string) error {
 		return err
 	}
 	return a.c.Do(ctx, s, "ack_item", protocol.AckRequest{Channel: path, Lease: out.Lease}, nil)
+}
+
+// call uses one of a service's own operations. Its schema says which values
+// are text.
+func (a *app) call(ctx context.Context, args []string) error {
+	args, err := need(flags("call"), args, 2)
+	if err != nil {
+		return err
+	}
+	s, err := a.c.Find(ctx, args[0])
+	if err != nil {
+		return err
+	}
+	d, err := a.c.Describe(ctx, s.URL)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(d.Operations, func(op protocol.Operation) bool { return op.Name == args[1] && op.Right != "" })
+	if i < 0 {
+		return fmt.Errorf("%s does not add an operation %s", s.Name, args[1])
+	}
+	op := d.Operations[i]
+	var schema struct {
+		Properties map[string]struct {
+			Type any `json:"type"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(op.Input, &schema); err != nil {
+		return err
+	}
+	in := map[string]any{}
+	for _, arg := range args[2:] {
+		name, value, ok := strings.Cut(arg, "=")
+		if !ok {
+			return fmt.Errorf("%s should look like name=value", arg)
+		}
+		in[name] = value
+		if schema.Properties[name].Type != "string" && json.Valid([]byte(value)) {
+			in[name] = json.RawMessage(value)
+		}
+	}
+	if err := a.ask(ctx, s, op.Channel, op.Right); err != nil {
+		return err
+	}
+	var out json.RawMessage
+	if err := a.c.Do(ctx, s, op.Name, in, &out); err != nil {
+		return err
+	}
+	return show(out)
 }

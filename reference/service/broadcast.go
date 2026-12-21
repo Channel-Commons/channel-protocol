@@ -42,17 +42,18 @@ func (s *Service) publish(_ context.Context, c *rpc.Caller, in protocol.PublishR
 	if in.Content == "" || len(in.Content) > 1<<20 {
 		return protocol.ItemResult{}, protocol.Errorf(protocol.InvalidRequest, "content must be 1 byte to 1 MB")
 	}
-	item, err := s.send(in.Channel, protocol.Item{ID: in.ID, Writer: c.Identity, MediaType: "text/plain", Content: in.Content})
+	item, err := s.send(in.Channel, protocol.Item{ID: in.ID, Writer: c.Identity, MediaType: "text/plain", Content: in.Content}, true)
 	return protocol.ItemResult{Item: item}, err
 }
 
-// send numbers an item and offers it to every listener without waiting.
-func (s *Service) send(path string, item protocol.Item) (protocol.Item, error) {
+// send numbers an item and offers it to every listener without waiting. The
+// ids of items that a sender may retry are remembered.
+func (s *Service) send(path string, item protocol.Item, retried bool) (protocol.Item, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	digest := queue.Digest(item.Content)
 	seen := s.st.Published
-	if item.Timeline == "" { // captions are never retried
+	if retried {
 		item.Writer += " " + path // ids are per channel
 		old, err := queue.Retry(seen, item.Writer, item.ID, digest)
 		if err != nil {
@@ -68,7 +69,7 @@ func (s *Service) send(path string, item protocol.Item) (protocol.Item, error) {
 	item.Sequence = s.st.Sequences[path]
 	item.Size = len(item.Content)
 	item.WrittenAt = time.Now().UTC()
-	if item.Timeline == "" {
+	if retried {
 		if len(seen) >= publishedCap {
 			for id, old := range seen {
 				if time.Since(old.Item.WrittenAt) > remember {
@@ -163,7 +164,7 @@ func (s *Service) listen(ctx context.Context, c *rpc.Caller, in protocol.ListenR
 	return out, nil
 }
 
-func (s *Service) connect(_ context.Context, c *rpc.Caller, in protocol.ConnectRequest) (protocol.Connection, error) {
+func (s *Service) connect(ctx context.Context, c *rpc.Caller, in protocol.ConnectRequest) (protocol.Connection, error) {
 	ch, err := s.broadcast(c, in.Channel)
 	if err != nil {
 		return protocol.Connection{}, err
@@ -174,16 +175,20 @@ func (s *Service) connect(_ context.Context, c *rpc.Caller, in protocol.ConnectR
 		return protocol.Connection{}, err
 	}
 	if ch.Stream == protocol.Text {
-		return protocol.Connection{URL: url, Transport: "sse", MediaType: "text/event-stream"}, nil
+		return protocol.Connection{URL: url, Transport: "sse", MediaType: "text/event-stream", State: protocol.Live}, nil
 	}
-	timeline, err := s.sources[ch.Source].Timeline(parts...)
+	timeline, err := s.sources[ch.Source].Connect(ctx, parts)
 	if err != nil {
 		return protocol.Connection{}, err
 	}
 	if in.Parts != "" {
 		url += "?parts=" + strings.Join(parts, ",")
 	}
-	return protocol.Connection{URL: url, Transport: "http-fmp4", MediaType: media.Type(parts), Parts: parts, Timeline: &timeline}, nil
+	state := protocol.Live
+	if timeline == nil {
+		state = protocol.Offline
+	}
+	return protocol.Connection{URL: url, Transport: "http-fmp4", MediaType: media.Type(parts), Parts: parts, State: state, Timeline: timeline}, nil
 }
 
 func (s *Service) recordURL() string {

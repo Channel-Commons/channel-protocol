@@ -54,6 +54,7 @@ type state struct {
 	Grants     map[string]*protocol.Grant `json:"grants"`
 	Queues     map[string]*queue.Queue    `json:"queues"`
 	Sequences  map[string]int64           `json:"sequences"`
+	Positions  map[string]media.Position  `json:"positions,omitempty"` // of each player
 	Published  map[string]queue.Seen      `json:"published"`
 }
 
@@ -62,7 +63,7 @@ type Service struct {
 	path    string
 	link    *client.Client
 	ops     []*rpc.Op
-	sources map[string]*media.Source
+	sources map[string]media.Feed
 
 	mu        sync.Mutex
 	st        state
@@ -81,7 +82,7 @@ func New(cfg Config) (*Service, error) {
 	if cfg.Heartbeat == 0 {
 		cfg.Heartbeat = 30 * time.Second
 	}
-	s := &Service{cfg: cfg, path: filepath.Join(cfg.Dir, "service.json"), sources: map[string]*media.Source{},
+	s := &Service{cfg: cfg, path: filepath.Join(cfg.Dir, "service.json"), sources: map[string]media.Feed{},
 		listeners: map[string]map[*listener]bool{}}
 	if err := protocol.CheckChannels(s.channels()); err != nil {
 		return nil, err
@@ -94,8 +95,18 @@ func New(cfg Config) (*Service, error) {
 	if s.st.Key.IsZero() {
 		s.st.Key = protocol.NewKey()
 	}
+	if s.st.Positions == nil {
+		s.st.Positions = map[string]media.Position{}
+	}
 	for name, c := range cfg.Sources {
-		s.sources[name] = media.New(name, c, cfg.Log)
+		feed, err := media.New(name, c, cfg.Log)
+		if err != nil {
+			return nil, err
+		}
+		if p, ok := feed.(*media.Player); ok {
+			p.Restore(s.st.Positions[name])
+		}
+		s.sources[name] = feed
 	}
 	for _, c := range cfg.Channels {
 		for _, policy := range []string{c.Access.of(protocol.Read), c.Access.of(protocol.Write)} {
@@ -118,6 +129,9 @@ func New(cfg Config) (*Service, error) {
 				q.Mode = c.QueueMode
 			}
 		}
+	}
+	if err := s.checkPlayers(); err != nil {
+		return nil, err
 	}
 	s.link = client.New(cfg.Network, s.st.Key, cfg.HTTP, false)
 	return s, s.save()
@@ -144,17 +158,27 @@ func (s *Service) channel(path string) (*ChannelConfig, error) {
 
 // Run follows the service's registration and runs its sources until ctx ends.
 func (s *Service) Run(ctx context.Context) {
+	var running sync.WaitGroup
+	defer running.Wait()
 	for _, src := range s.sources {
-		go src.Run(ctx)
+		running.Go(func() { src.Run(ctx) })
 	}
 	for _, c := range s.cfg.Channels {
-		if c.Source != "" && c.Stream == protocol.Text {
-			go s.sources[c.Source].Captions(ctx, func(t protocol.Timeline, at float64, text string) {
+		if c.Source == "" || c.Stream != protocol.Text {
+			continue
+		}
+		if src, ok := s.sources[c.Source].(*media.Source); ok {
+			go src.Captions(ctx, func(t protocol.Timeline, at float64, text string) {
 				if _, err := s.send(c.Path, protocol.Item{ID: client.NewID(), Writer: s.cfg.Owner, MediaType: "text/plain",
-					Content: text, Timeline: t.ID, MediaTime: &at}); err != nil {
+					Content: text, Timeline: t.ID, MediaTime: &at}, false); err != nil {
 					s.cfg.Log.Error("caption not sent", "error", err)
 				}
 			})
+		}
+	}
+	for name, src := range s.sources {
+		if p, ok := src.(*media.Player); ok {
+			running.Go(func() { s.follow(ctx, name, p) })
 		}
 	}
 	for {
@@ -275,6 +299,7 @@ func (s *Service) Handler() http.Handler {
 		rpc.Define("pull_item", "POST", "/v1/queue/pulls", "Lease the next queue item", s.pull),
 		rpc.Define("ack_item", "POST", "/v1/queue/acknowledgements", "Consume a leased queue item", s.ack),
 	}
+	s.ops = append(s.ops, s.playerOps()...)
 	server := &rpc.Server{Name: s.cfg.Name, Ops: s.ops, Authenticate: s.authenticate, Ready: s.ready, Log: s.cfg.Log}
 	server.Channel = func(w http.ResponseWriter, r *http.Request) { s.openStream(server, w, r) }
 	server.Routes = map[string]http.HandlerFunc{

@@ -19,6 +19,9 @@ const (
 	Remove = "remove"
 	Retain = "retain"
 
+	Live    = "live"
+	Offline = "offline"
+
 	Read  = "read"
 	Write = "write"
 )

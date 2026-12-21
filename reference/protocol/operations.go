@@ -38,6 +38,11 @@ type Operation struct {
 	Method      string          `json:"method"`
 	Path        string          `json:"path"`
 	Input       json.RawMessage `json:"input"`
+
+	// Set for operations that the service adds itself.
+	Channel  string `json:"channel,omitempty"`
+	Right    string `json:"right,omitempty"`
+	ReadOnly *bool  `json:"read_only,omitempty"`
 }
 
 type AccessRequest struct {
@@ -87,6 +92,7 @@ type Connection struct {
 	Transport string    `json:"transport"`
 	MediaType string    `json:"media_type"`
 	Parts     []string  `json:"parts,omitempty"`
+	State     string    `json:"state"`
 	Timeline  *Timeline `json:"timeline,omitempty"`
 }
 

@@ -136,7 +136,7 @@ func (s *Server) Handler() http.Handler {
 				mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { s.rest(w, r, op) })
 			}
 		}
-		tools.AddTool(&mcp.Tool{Name: op.Info.Name, Description: op.Info.Description, InputSchema: op.Info.Input},
+		tools.AddTool(Tool(op.Info.Name, op.Info),
 			func(ctx context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 				return s.tool(ctx, r, op)
 			})
@@ -154,6 +154,15 @@ func (s *Server) Handler() http.Handler {
 		WriteError(w, protocol.Errorf(protocol.NotFound, "no operation at %s %s", r.Method, r.URL.Path))
 	})
 	return s.logged(mux)
+}
+
+// Tool presents an operation to an MCP client.
+func Tool(name string, op protocol.Operation) *mcp.Tool {
+	t := &mcp.Tool{Name: name, Description: op.Description, InputSchema: op.Input}
+	if op.ReadOnly != nil {
+		t.Annotations = &mcp.ToolAnnotations{ReadOnlyHint: *op.ReadOnly, DestructiveHint: new(false), OpenWorldHint: new(false)}
+	}
+	return t
 }
 
 func (s *Server) rest(w http.ResponseWriter, r *http.Request, op *Op) {

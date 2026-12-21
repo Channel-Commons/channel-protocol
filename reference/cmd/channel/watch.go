@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -50,7 +51,10 @@ func player(title string, video bool) (*output, error) {
 	return o, nil
 }
 
-var errClosed = errors.New("the player was closed")
+var (
+	errPlayer = errors.New("the player was closed")
+	errClosed = errors.New("cannot continue")
+)
 
 // watch plays a media broadcast and joins again after an interruption.
 func (a *app) watch(ctx context.Context, args []string) error {
@@ -82,6 +86,34 @@ func (a *app) watch(ctx context.Context, args []string) error {
 		}
 	}()
 	timeline, files := "", 0
+	// open makes the output for a new timeline.
+	open := func(c protocol.Connection) (err error) {
+		name := *file
+		switch name {
+		case "":
+			out, err = player(args[0], c.MediaType != "audio/mp4")
+		case "-":
+			if files > 0 {
+				return fmt.Errorf("%w: the source restarted, which standard output cannot follow", errClosed)
+			}
+			out = &output{w: os.Stdout}
+		default:
+			if files > 0 { // keep what was recorded before the source restarted
+				extension := filepath.Ext(name)
+				name = fmt.Sprintf("%s-%d%s", strings.TrimSuffix(name, extension), files+1, extension)
+			}
+			var disk *os.File
+			disk, err = os.Create(name)
+			out = &output{w: disk}
+		}
+		if err != nil {
+			out = nil
+			return fmt.Errorf("%w: %w", errClosed, err)
+		}
+		files++
+		fmt.Fprintf(os.Stderr, "Joined %s directly at %s (%s)\n", args[0], s.Address, strings.Join(c.Parts, " and "))
+		return nil
+	}
 	for wait := time.Second; ; wait = min(2*wait, 15*time.Second) {
 		var c protocol.Connection
 		began := time.Now()
@@ -90,46 +122,33 @@ func (a *app) watch(ctx context.Context, args []string) error {
 			return fmt.Errorf("%s is sent as %s. Use listen for text", args[0], c.Transport)
 		}
 		if err == nil {
-			if out != nil && c.Timeline.ID != timeline {
-				if *file == "-" {
-					return errors.New("the source restarted, which standard output cannot follow")
-				}
+			joined := ""
+			if c.Timeline != nil {
+				joined = c.Timeline.ID
+			} else {
+				fmt.Fprintf(os.Stderr, "%s is offline. Waiting for it to start\n", args[0])
+			}
+			if out != nil && (joined == "" || joined != timeline) {
 				out.close()
 				out = nil
 			}
-			if out == nil {
-				switch *file {
-				case "":
-					out, err = player(args[0], c.MediaType != "audio/mp4")
-				case "-":
-					out = &output{w: os.Stdout}
-				default:
-					var disk *os.File
-					files++
-					name := *file
-					if files > 1 { // keep what was recorded before the source restarted
-						extension := filepath.Ext(name)
-						name = fmt.Sprintf("%s-%d%s", strings.TrimSuffix(name, extension), files, extension)
-					}
-					disk, err = os.Create(name)
-					out = &output{w: disk}
+			timeline = joined
+			err = a.receive(ctx, s, c.URL, func() (*output, error) {
+				if out != nil {
+					return out, nil
 				}
-				if err != nil {
-					out = nil
-					return err
-				}
-				timeline = c.Timeline.ID
-				fmt.Fprintf(os.Stderr, "Joined %s directly at %s (%s), on air since %s\n", args[0], s.Address,
-					strings.Join(c.Parts, " and "), c.Timeline.Epoch.Local().Format(time.TimeOnly))
-			}
-			err = a.receive(ctx, s, c.URL, out)
+				return out, open(c)
+			})
 		}
 		switch protocol.Code(err) {
 		case protocol.AccessDenied, protocol.InvalidRequest, protocol.NotFound:
 			return err
 		}
-		if errors.Is(err, errClosed) || ctx.Err() != nil {
+		if errors.Is(err, errPlayer) || ctx.Err() != nil {
 			return nil
+		}
+		if errors.Is(err, errClosed) {
+			return err
 		}
 		if time.Since(began) > 30*time.Second {
 			wait = time.Second
@@ -145,12 +164,20 @@ func (a *app) watch(ctx context.Context, args []string) error {
 
 // receive copies whole fragments, so an interruption never leaves half of one.
 // A player gets two fragments at first, to have some in reserve.
-func (a *app) receive(ctx context.Context, s *protocol.Service, url string, out *output) error {
+func (a *app) receive(ctx context.Context, s *protocol.Service, url string, open func() (*output, error)) error {
 	res, err := a.c.Open(ctx, s, url)
 	if err != nil {
 		return err
 	}
 	defer res.Body.Close()
+	body := bufio.NewReader(res.Body)
+	if _, err := body.Peek(1); err != nil { // an offline channel sends nothing until it is live
+		return err
+	}
+	out, err := open()
+	if err != nil {
+		return err
+	}
 	if out.done != nil {
 		stop := make(chan struct{})
 		defer close(stop)
@@ -175,7 +202,7 @@ func (a *app) receive(ctx context.Context, s *protocol.Service, url string, out 
 	}
 	var held []byte
 	fragments := 0
-	err = media.Split(res.Body, func(start []byte) {
+	err = media.Split(body, func(start []byte) {
 		if out.start == nil {
 			out.start = start
 			held = start
@@ -195,11 +222,11 @@ func (a *app) receive(ctx context.Context, s *protocol.Service, url string, out 
 	if out.done != nil {
 		select {
 		case <-out.done:
-			return errClosed
+			return errPlayer
 		default:
 		}
 		if failed != nil {
-			return errClosed
+			return errPlayer
 		}
 	}
 	if err == nil {

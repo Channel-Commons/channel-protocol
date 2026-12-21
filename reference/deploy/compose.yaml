@@ -27,9 +27,9 @@ services:
     <<: *common
     container_name: channel-example-cinema
     command: [channel-service, -tailscale, -config, /etc/channel/cinema.json, -network, channel, -state, /state]
-    volumes: ["cinema:/state", "./cinema.json:/etc/channel/cinema.json:ro"]
+    volumes: ["cinema:/state", "./cinema.json:/etc/channel/cinema.json:ro", "./videos:/videos:ro"]
     mem_limit: 1g
-    cpus: 2
+    cpus: 4
     depends_on: [network]
 
 volumes:

@@ -35,6 +35,12 @@ func NewStream(ctx context.Context, w http.ResponseWriter, timeout time.Duration
 	return s
 }
 
+// Start answers before there is anything to send.
+func (s *Stream) Start() {
+	s.WriteHeader(http.StatusOK)
+	_ = s.control.Flush()
+}
+
 func (s *Stream) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	if s.ended || s.ctx.Err() != nil {

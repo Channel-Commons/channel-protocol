@@ -8,14 +8,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"os/exec"
 	"slices"
 	"strings"
-	"sync"
 	"time"
-
-	"crypto/rand"
 
 	"github.com/Channel-Commons/channel-protocol/reference/protocol"
 	"github.com/Channel-Commons/channel-protocol/reference/rpc"
@@ -28,9 +24,14 @@ const (
 	movflags = "movflags=+frag_keyframe+empty_moov+default_base_moof+skip_trailer" // without skip_trailer, ffmpeg remembers every fragment
 )
 
-// Config describes a source. It must have both picture and sound.
+// Config describes what feeds a channel: one input that is always playing, or
+// a folder of videos that people choose from. An input must have both picture
+// and sound.
 type Config struct {
-	Input    string  `json:"input"` // file or URL
+	Folder      string `json:"folder,omitempty"`
+	IdleSeconds int    `json:"idle_seconds,omitempty"` // without viewers before a folder's channel goes offline, default 300
+
+	Input    string  `json:"input,omitempty"` // file or URL
 	Loop     bool    `json:"loop,omitempty"`
 	Captions []Cue   `json:"captions,omitempty"`
 	Length   float64 `json:"length,omitempty"` // seconds, needed to repeat captions
@@ -48,20 +49,45 @@ type Source struct {
 	cfg  Config
 	log  *slog.Logger
 
-	mu       sync.Mutex
-	timeline protocol.Timeline
-	hubs     map[string]*hub
-	last     time.Time
+	*output
 }
 
-type hub struct {
-	start     []byte
-	latest    []byte
-	listeners map[chan []byte]bool
+func newSource(name string, cfg Config, log *slog.Logger) *Source {
+	return &Source{name: name, cfg: cfg, log: log, output: newOutput(name, segment, log)}
 }
 
-func New(name string, cfg Config, log *slog.Logger) *Source {
-	return &Source{name: name, cfg: cfg, log: log, hubs: map[string]*hub{}}
+// Connect reports whether the parts can be joined now. A source is always
+// meant to play, so it is never offline.
+func (s *Source) Connect(_ context.Context, parts []string) (*protocol.Timeline, error) {
+	t, err := s.Timeline(parts...)
+	return &t, err
+}
+
+// Serve sends the selected parts until the listener leaves, ctx ends or the
+// source stops. An error means that nothing was sent.
+func (s *Source) Serve(ctx context.Context, w *rpc.Stream, parts []string) error {
+	return s.send(ctx, w, parts)
+}
+
+// Feed sends pictures and sound to a channel.
+type Feed interface {
+	Run(ctx context.Context)
+	// Connect prepares the parts for a listener that has access. It returns no
+	// timeline if the channel is offline.
+	Connect(ctx context.Context, parts []string) (*protocol.Timeline, error)
+	// Serve sends the parts. It waits while the channel is offline.
+	Serve(ctx context.Context, w *rpc.Stream, parts []string) error
+}
+
+// New opens the kind of feed that cfg describes.
+func New(name string, cfg Config, log *slog.Logger) (Feed, error) {
+	switch {
+	case (cfg.Folder == "") == (cfg.Input == ""):
+		return nil, fmt.Errorf("source %s needs either an input or a folder", name)
+	case cfg.Folder != "":
+		return newPlayer(name, cfg, log)
+	}
+	return newSource(name, cfg, log), nil
 }
 
 // Select resolves the parts a client asked for.
@@ -89,18 +115,6 @@ func Type(parts []string) string {
 
 // Streamable reports whether ServeFile can play a clip of this type.
 func Streamable(mediaType string) bool { return mediaType == "video/mp4" || mediaType == "audio/mp4" }
-
-// Timeline returns the current timeline, or unavailable if the given parts
-// cannot be joined now.
-func (s *Source) Timeline(parts ...string) (protocol.Timeline, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	h := s.hubs[key(parts)]
-	if s.timeline.ID == "" || len(parts) > 0 && (h == nil || h.latest == nil) {
-		return protocol.Timeline{}, protocol.Errorf(protocol.Unavailable, "the source is not playing now")
-	}
-	return s.timeline, nil
-}
 
 // Run keeps the source playing until ctx ends.
 func (s *Source) Run(ctx context.Context) {
@@ -134,8 +148,7 @@ func (s *Source) args() []string {
 	return append(args, "-i", s.cfg.Input, "-map", "0:v:0", "-map", "0:a:0",
 		"-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-sc_threshold", "0",
 		"-force_key_frames", fmt.Sprintf("expr:gte(t,n_forced*%g)", segment.Seconds()),
-		"-c:a", "aac", "-b:a", "128k", "-ac", "2", "-flags", "+global_header", "-f", "tee",
-		"[f=mp4:"+movflags+"]pipe:3|[f=mp4:"+movflags+":select=v]pipe:4|[f=mp4:"+movflags+":select=a:frag_duration=2000000]pipe:5")
+		"-c:a", "aac", "-b:a", "128k", "-ac", "2", "-flags", "+global_header", "-f", "tee", tee(3, segment))
 }
 
 func (s *Source) play(ctx context.Context) error {
@@ -144,141 +157,22 @@ func (s *Source) play(ctx context.Context) error {
 	cmd := exec.CommandContext(ctx, "ffmpeg", s.args()...)
 	var stderr tail
 	cmd.Stderr = &stderr
-	names := []string{key([]string{protocol.Video, protocol.Audio}), protocol.Video, protocol.Audio}
-	var readers []*os.File
-	closeAll := func(files []*os.File) {
-		for _, f := range files {
-			f.Close()
-		}
-	}
-	for range names {
-		r, w, err := os.Pipe()
-		if err != nil {
-			closeAll(readers)
-			closeAll(cmd.ExtraFiles)
-			return err
-		}
-		readers = append(readers, r)
-		cmd.ExtraFiles = append(cmd.ExtraFiles, w)
-	}
-	defer closeAll(readers)
-	err := cmd.Start()
-	closeAll(cmd.ExtraFiles)
+	readers, writers, err := pipes(len(outputs))
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	s.last = time.Now()
-	s.mu.Unlock()
-	go s.watch(ctx, cancel)
-	var wg sync.WaitGroup
-	for i, name := range names {
-		wg.Go(func() {
-			err := Split(readers[i], func(start []byte) { s.begin(name, start) }, func(f []byte) { s.fragment(name, f) })
-			if err != nil {
-				s.log.Warn("output ended early", "source", s.name, "part", name, "error", err)
-				cancel()
-			}
-		})
+	defer closeAll(readers)
+	cmd.ExtraFiles = writers
+	err = cmd.Start()
+	closeAll(writers)
+	if err != nil {
+		return err
 	}
-	wg.Wait()
+	s.read(ctx, cancel, readers)
 	if err := cmd.Wait(); err != nil {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(stderr)))
 	}
 	return errors.New("the input ended")
-}
-
-func (s *Source) watch(ctx context.Context, cancel context.CancelFunc) {
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-			s.mu.Lock()
-			quiet := time.Since(s.last)
-			s.mu.Unlock()
-			if quiet > stall {
-				s.log.Warn("source gave no output", "source", s.name)
-				cancel()
-				return
-			}
-		}
-	}
-}
-
-func key(parts []string) string { return strings.Join(parts, "+") }
-
-func (s *Source) begin(name string, start []byte) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.hubs[name] = &hub{start: start, listeners: map[chan []byte]bool{}}
-}
-
-func (s *Source) fragment(name string, f []byte) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.last = time.Now()
-	if s.timeline.ID == "" {
-		s.timeline = protocol.Timeline{ID: "t-" + rand.Text(), Epoch: s.last.Add(-segment).UTC()}
-		s.log.Info("source playing", "source", s.name, "timeline", s.timeline.ID)
-	}
-	h := s.hubs[name]
-	h.latest = f
-	for l := range h.listeners {
-		select {
-		case l <- f:
-		default: // too far behind
-			delete(h.listeners, l)
-			close(l)
-		}
-	}
-}
-
-func (s *Source) stop() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, h := range s.hubs {
-		for l := range h.listeners {
-			close(l)
-		}
-	}
-	s.hubs = map[string]*hub{}
-	s.timeline = protocol.Timeline{}
-}
-
-// Serve sends the selected parts until the listener leaves, ctx ends or the
-// source stops. An error means that nothing was sent.
-func (s *Source) Serve(ctx context.Context, w *rpc.Stream, parts []string) error {
-	s.mu.Lock()
-	h := s.hubs[key(parts)]
-	if h == nil || h.latest == nil {
-		s.mu.Unlock()
-		return protocol.Errorf(protocol.Unavailable, "the source is not playing now")
-	}
-	l := make(chan []byte, backlog)
-	h.listeners[l] = true
-	first := append(slices.Clone(h.start), h.latest...)
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(h.listeners, l)
-		s.mu.Unlock()
-	}()
-	w.Header().Set("Content-Type", Type(parts))
-	w.Header().Set("Cache-Control", "no-store")
-	for next, ok := first, true; ok; {
-		if _, err := w.Write(next); err != nil {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case next, ok = <-l:
-		}
-	}
-	return nil
 }
 
 // Captions sends each cue at its time on the source's timeline.

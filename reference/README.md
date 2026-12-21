@@ -1,6 +1,6 @@
 # Reference implementation
 
-A network root, a service and a command-line client for the [unreleased draft](../spec/draft/README.md), revision `draft-2026-12-21`. The changes in `draft-2026-12-21.2` are not built yet. It exists to test the draft. It is not a product, and it has no license yet.
+A network root, a service and a command-line client for the [unreleased draft](../spec/draft/README.md), revision `draft-2026-12-21.2`. Identification other than `key`, apps and `call_service` are not built yet. It exists to test the draft. It is not a product, and it has no license yet.
 
 You need Go 1.27 or newer. Media also needs `ffmpeg`, and watching needs `ffplay`, which comes with it.
 
@@ -34,30 +34,43 @@ go vet ./...
 go test -race ./...
 ```
 
-`tests` runs each [conformance case](../spec/conformance/README.md) over REST and over MCP. Test names carry the case numbers. The media cases play in real time and take about 25 seconds. `go test -short ./...` skips them.
+`tests` runs each [conformance case](../spec/conformance/README.md) over REST and over MCP. Test names carry the case numbers. The media cases play in real time and take about 30 seconds. `go test -short ./...` skips them.
 
 ## Run it on a Tailscale network
 
-`deploy/compose.yaml` runs a network root and an example service, `cinema`, that broadcasts a film from the Internet Archive. Each container joins your tailnet as its own device with HTTPS, and nothing is published on the host. The tailnet needs MagicDNS and HTTPS certificates turned on. Certificates put both device names in public certificate logs.
+`deploy/compose.yaml` runs a network root and an example service, `cinema`, that plays films from a folder. Each container joins your tailnet as its own device with HTTPS, and nothing is published on the host. The tailnet needs MagicDNS and HTTPS certificates turned on. Certificates put both device names in public certificate logs.
 
 Copy `deploy/` to a folder of your own first, and keep your names, accounts and files there. This repository holds only the example.
 
-1. Set `owner` in `cinema.json` to the identity you will register.
-2. In `compose.yaml`, point the build `context` at this directory.
-3. On the server, run `docker compose up -d --build` in your folder.
-4. Run `docker compose logs` and open the Tailscale login link from each container.
-5. When both logs show `serving`, continue on another device with your own tailnet name:
+1. Put your films in a folder `videos` beside `compose.yaml`. The service can read everything in it.
+2. Set `owner` in `cinema.json` to the identity you will register.
+3. In `compose.yaml`, point the build `context` at this directory.
+4. On the server, run `docker compose up -d --build` in your folder.
+5. Run `docker compose logs` and open the Tailscale login link from each container.
+6. When both logs show `serving`, continue on another device with your own tailnet name:
 
 ```sh
 go build -o channel ./cmd/channel
 ./channel register -network https://channel.example.ts.net -id ana
 ./channel service register cinema
+./channel call cinema list_videos
+./channel call cinema play video="Big Buck Bunny" position=60
 ./channel watch cinema/film
 ```
 
 Register the owner's identity as soon as the network is up. The first participant to claim an identifier gets it.
 
 To stop, run `docker compose down`. Add `-v` to delete all identities, keys and grants, then remove the two devices from your tailnet. By default a device must sign in again after 180 days.
+
+## Play files on request
+
+A source with a `folder` is a player. It adds the operations `list_videos`, `player_status`, `play`, `pause`, `seek` and `stop` to the service.
+
+- Every video is converted to 1280 by 720 at 30 frames a second, so viewers stay connected when the film changes. Expect two to three processor cores while it is live.
+- The channel goes offline on `stop`, and after five minutes without viewers (`idle_seconds`). A viewer with access wakes it, except after `stop`. The position survives a restart.
+- Files that start with a dot, links that lead out of the folder and files that ffmpeg cannot read are left out.
+
+A source with an `input` always plays one file or URL. `channel describe SERVICE` lists what a service adds.
 
 ## Where things are
 
@@ -67,7 +80,7 @@ To stop, run `docker compose down`. Add `-v` to delete all identities, keys and 
 | `rpc` | One operation table served as REST and MCP |
 | `network` | Registration, lookup, tokens and forwarding |
 | `service` | Access, queues and broadcasts |
-| `queue`, `media`, `store` | Queue rules, ffmpeg and MP4 fragments, saved state |
+| `queue`, `media`, `store` | Queue rules, player, ffmpeg and MP4 fragments, saved state |
 | `client`, `cmd` | Client library and programs |
 | `listen` | Loopback and Tailscale listeners |
 
@@ -76,6 +89,7 @@ To stop, run `docker compose down`. Add `-v` to delete all identities, keys and 
 - State is one JSON file for each process, rewritten on every change. That suits small tests only.
 - There are no limits on requests, registrations or streams for each identity. Do not expose it to the internet.
 - A lost key cannot be replaced. If a network root's state is deleted, its services refuse to use the new root until their state is deleted too.
-- A media source must have picture and sound. All channels are encoded as H.264 and AAC.
-- If a source fails, the film starts again from the beginning.
+- An `input` must have picture and sound. All channels are encoded as H.264 and AAC.
+- If an `input` fails, it starts again from the beginning.
+- A service can have one player, and it shows one video to everyone.
 - Over MCP, `listen` returns all its items in one result, so a long call with large items can exceed a client's limit.

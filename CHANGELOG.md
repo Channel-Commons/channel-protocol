@@ -11,6 +11,7 @@ There are no published Channel Protocol releases.
 ### Reference implementation
 
 - Added a [network root, service and client](reference/README.md) for testing the draft. It has no version of its own yet. It has [broadcast a film between two machines](docs/integrations/2026-12-21-film-broadcast-on-tailscale.md).
+- Added a player that shows files from a folder on request, as a test of channel state and service operations. Services with an `input` work as before.
 
 ### Protocol
 

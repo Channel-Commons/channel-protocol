@@ -34,6 +34,9 @@ func TestMain(m *testing.M) {
 	if path, err := clip(); err == nil {
 		os.RemoveAll(filepath.Dir(path))
 	}
+	if dir, _ := videos(); dir != "" {
+		os.RemoveAll(dir)
+	}
 	if path, err := program(); err == nil {
 		os.RemoveAll(filepath.Dir(path))
 	}

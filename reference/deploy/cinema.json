@@ -1,22 +1,28 @@
 {
   "name": "cinema",
-  "description": "Broadcasts Big Buck Bunny, read from the Internet Archive. (c) 2008 Blender Foundation, www.bigbuckbunny.org, CC BY 3.0",
+  "description": "Plays films from a folder. Anyone allowed to control it can choose, pause and seek",
   "owner": "ana",
   "channels": [
     {
       "name": "Film",
-      "description": "Big Buck Bunny on a loop, with sound",
+      "description": "What is playing now, with sound",
       "path": "/film",
       "delivery": "broadcast",
       "stream": "audiovideo",
-      "source": "film",
+      "source": "films",
+      "access": {"read": "ask"}
+    },
+    {
+      "name": "Status",
+      "description": "Each change of film, position and state, as JSON",
+      "path": "/status",
+      "delivery": "broadcast",
+      "stream": "text",
+      "source": "films",
       "access": {"read": "ask"}
     }
   ],
   "sources": {
-    "film": {
-      "input": "https://archive.org/download/BigBuckBunny_124/Content/big_buck_bunny_720p_surround.mp4",
-      "loop": true
-    }
+    "films": {"folder": "/videos"}
   }
 }

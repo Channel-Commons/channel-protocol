@@ -8,7 +8,7 @@ import (
 )
 
 // Revision is the draft this implementation follows.
-const Revision = "draft-2026-12-21"
+const Revision = "draft-2026-12-21.2"
 
 // Error codes from spec/draft/records.md.
 const (
