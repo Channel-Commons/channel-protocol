@@ -52,3 +52,4 @@ Pending. Open questions: how to replace a lost key, and whether an open stream s
 ## Follow-up
 
 - [Identity and access draft](../spec/draft/identity-and-access.md)
+- [Trial between two machines](../docs/integrations/2026-12-21-film-broadcast-on-tailscale.md)

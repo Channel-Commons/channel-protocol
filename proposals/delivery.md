@@ -49,3 +49,4 @@ Pending. Open question: should a reader be able to return an item early, before 
 ## Follow-up
 
 - [Delivery draft](../spec/draft/delivery.md)
+- [Trial between two machines](../docs/integrations/2026-12-21-film-broadcast-on-tailscale.md)

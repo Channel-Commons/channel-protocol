@@ -1,6 +1,10 @@
 # Integration evidence
 
-No integrations have been tested. An example, reference implementation or passed repository check alone cannot demonstrate interoperability.
+No independent implementations have been tested together. An example, reference implementation or passed repository check alone cannot demonstrate interoperability.
+
+| Date | Trial | Result |
+| --- | --- | --- |
+| 2026-12-21 | [Film broadcast between two machines](2026-12-21-film-broadcast-on-tailscale.md) | Pass. One implementation in every role |
 
 ## Record a result
 

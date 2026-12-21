@@ -79,4 +79,5 @@ Pending. Open question: is a queue the right shape for registration if most netw
 ## Follow-up
 
 - [Draft](../spec/draft/README.md), [examples](../spec/examples/README.md) and [conformance cases](../spec/conformance/README.md)
+- [Trial between two machines](../docs/integrations/2026-12-21-film-broadcast-on-tailscale.md)
 - Related: [stream types](stream-types.md), [identity and access](identity-and-access.md), [delivery](delivery.md)

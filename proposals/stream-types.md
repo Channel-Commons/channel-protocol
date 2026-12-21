@@ -53,3 +53,4 @@ Neal proposed the combined type and the names on 2026-12-21, replacing the earli
 ## Follow-up
 
 - [Records](../spec/draft/records.md#channel) and [delivery](../spec/draft/delivery.md#media)
+- [Trial between two machines](../docs/integrations/2026-12-21-film-broadcast-on-tailscale.md)
