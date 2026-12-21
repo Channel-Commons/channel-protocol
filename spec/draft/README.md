@@ -1,6 +1,6 @@
 # Channel Protocol draft
 
-**Revision `draft-2026-12-21`. Unreleased and not accepted.** The linked proposals are in review. Nothing here is a published requirement. Identify a trial by the Git commit it used.
+**Revision `draft-2026-12-21`. Unreleased.** The linked proposals are accepted. Nothing here is a published requirement. Identify a trial by the Git commit it used.
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be interpreted as described in BCP 14, [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119.html) and [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174.html), when they appear in capitals.
 

@@ -1,6 +1,6 @@
 ---
 id: delivery
-status: in-review
+status: accepted
 ---
 
 # Queue and broadcast delivery
@@ -42,9 +42,11 @@ The [conformance cases](../spec/conformance/README.md) cover competing readers, 
 
 ## Review
 
-Pending. Open question: should a reader be able to return an item early, before its lease ends?
+No objections recorded. Open question: should a reader be able to return an item early, before its lease ends?
 
 ## Decision
+
+2026-12-21. Neal Riley accepted this proposal. He recorded no reasons beyond the case made above. No dissent was raised, and nobody outside the project has reviewed the design. The open question above remains.
 
 ## Follow-up
 

@@ -1,6 +1,6 @@
 ---
 id: stream-types
-status: in-review
+status: accepted
 ---
 
 # Channel stream types
@@ -46,9 +46,11 @@ The [conformance cases](../spec/conformance/README.md) check that each part cont
 
 ## Review
 
-Neal proposed the combined type and the names on 2026-12-21, replacing the earlier three-type model. Formal acceptance is pending. No objections recorded.
+Neal proposed the combined type and the names on 2026-12-21, replacing the earlier three-type model. No objections recorded.
 
 ## Decision
+
+2026-12-21. Neal Riley accepted this proposal. He recorded no reasons beyond the case made above. No dissent was raised, and nobody outside the project has reviewed the design.
 
 ## Follow-up
 

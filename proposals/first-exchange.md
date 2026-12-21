@@ -1,6 +1,6 @@
 ---
 id: first-exchange
-status: in-review
+status: accepted
 ---
 
 # First exchange on a network
@@ -72,9 +72,11 @@ The [conformance cases](../spec/conformance/README.md) run from an empty network
 
 ## Review
 
-Pending. Open question: is a queue the right shape for registration if most networks answer immediately?
+No objections recorded. Open question: is a queue the right shape for registration if most networks answer immediately?
 
 ## Decision
+
+2026-12-21. Neal Riley accepted this proposal. He recorded no reasons beyond the case made above. No dissent was raised, and nobody outside the project has reviewed the design. The example is still a hypothesis, and the open question above remains.
 
 ## Follow-up
 

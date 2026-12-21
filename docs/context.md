@@ -1,6 +1,6 @@
 # Current project context
 
-**Next action.** Neal reviews the four [proposals](../proposals/README.md) behind the draft. The [reference implementation](../reference/README.md) passes its [conformance cases](../spec/conformance/README.md) on one machine and has [broadcast a film between two](integrations/2026-12-21-film-broadcast-on-tailscale.md). After that, someone else needs to build an independent client from the draft alone.
+**Next action.** Someone outside the project builds a client from the [draft](../spec/draft/README.md) alone. Neal has accepted the four [proposals](../proposals/README.md) behind it. The [reference implementation](../reference/README.md) passes its [conformance cases](../spec/conformance/README.md) on one machine and has [broadcast a film between two](integrations/2026-12-21-film-broadcast-on-tailscale.md).
 
 ## What is settled
 
@@ -12,7 +12,7 @@
 
 | Question | Authoritative record | Current position |
 | --- | --- | --- |
-| Which problem and roles are in scope? | [Proposals](../proposals/README.md) | Four proposals in review. The example is a hypothesis |
+| Which problem and roles are in scope? | [Proposals](../proposals/README.md) | Four proposals accepted. The example is a hypothesis |
 | Which rules apply? | [Specification area](../spec/README.md) | Unreleased draft, revision `draft-2026-12-21` |
 | Which version can a provider implement? | [Release history](../CHANGELOG.md) | None |
 | What works between providers? | [Integration evidence](integrations/README.md) | One trial, with one implementation in every role |
