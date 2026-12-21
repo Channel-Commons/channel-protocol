@@ -112,7 +112,7 @@ root = File.expand_path("..", __dir__)
 Dir.mktmpdir("channel-rehearsal-") do |temp|
   Dir.chdir(root) do
     files = Dir.glob("**/*.md", File::FNM_DOTMATCH).reject { |file| file.start_with?(".git/") }
-    files.concat(Dir.glob(".github/**/*.yml")) << "scripts/check.rb"
+    files.concat(Dir.glob(".github/**/*.yml")) .concat(Dir.glob("reference/deploy/*.json")) << "scripts/check.rb"
     files.each do |file|
       target = File.join(temp, file)
       FileUtils.mkdir_p(File.dirname(target))
