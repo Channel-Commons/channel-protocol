@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Channel-Commons/channel-protocol/reference/client"
 	"github.com/Channel-Commons/channel-protocol/reference/protocol"
 	"github.com/Channel-Commons/channel-protocol/reference/rpc"
 )
@@ -76,7 +75,7 @@ func (n *Network) ask(name, url string, o *offers) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	var d protocol.Description
-	err := n.via.Call(client.WithRevision(ctx, protocol.Revision), url, "", "describe", nil, &d, nil)
+	err := n.via.Call(ctx, url, "", "describe", nil, &d, nil)
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if err == nil {

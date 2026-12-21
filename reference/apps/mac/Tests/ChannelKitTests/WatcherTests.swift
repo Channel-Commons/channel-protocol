@@ -47,7 +47,7 @@ final class WatcherTests: XCTestCase {
         try Data(#"{"people":[{"id":"ana","local":true}]}"#.utf8).write(to: home.appending(path: "network.json"))
         try Data("""
             {"name":"cinema","description":"Test","owner":"ana","sources":{"p":{"folder":"\(home.path)/videos"}},"channels":[
-             {"name":"Film","description":"Film","path":"/film","delivery":"broadcast","stream":"audiovideo","source":"p"},
+             {"name":"Film","description":"Film","path":"/film","delivery":"broadcast","stream":"audiovideo","source":"p","on_wake":"resume"},
              {"name":"Status","description":"Status","path":"/status","delivery":"broadcast","stream":"text","source":"p"}]}
             """.utf8).write(to: home.appending(path: "cinema.json"))
         let network = "http://127.0.0.1:8730", place = "http://127.0.0.1:8731"
@@ -62,6 +62,7 @@ final class WatcherTests: XCTestCase {
 
         let client = Client(entry: URL(string: network)!)
         let service = try await client.services().first { $0.name == "cinema" }!
+        XCTAssertEqual(service.channels.first?.afterABreak, "After a break, continues where it stopped")
         let watcher = Watcher(client, service, service.channels.first { $0.plays }!)
         var lines: [String] = []
         watcher.log = { lines.append($0) }

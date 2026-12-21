@@ -1,6 +1,6 @@
 # Reference implementation
 
-A network root, a service and a command-line client for the [unreleased draft](../spec/draft/README.md), revision `draft-2026-12-21.2`. It exists to test the draft. It is not a product, and it has no license yet.
+A network root, a service and a command-line client for the [unreleased draft](../spec/draft/README.md), revision `draft-2026-12-21.3`. It also works with programs that use revision `.2`. It exists to test the draft. It is not a product, and it has no license yet.
 
 You need Go 1.27 or newer. Media also needs `ffmpeg` 6.0 or newer, and watching needs `ffplay`, which comes with it.
 
@@ -68,19 +68,19 @@ To stop, run `docker compose down`. Add `-v` to delete all identities, keys and 
 A source with a `folder` is a player. It adds the operations `list_videos`, `player_status`, `play`, `pause`, `seek` and `stop` to the service.
 
 - Every video is converted to 1280 by 720 at 30 frames a second, so viewers stay connected when the film changes. On a 12-thread desktop processor that takes a little over one core while the channel is live.
-- The channel goes offline on `stop`, and after five minutes without viewers (`idle_seconds`). A viewer with access wakes it, except after `stop`. The position survives a restart.
+- The channel goes offline on `stop`, and after five minutes without viewers (`idle_seconds`). A viewer with access wakes it, except after `stop`. The position survives a restart, so the channel can say `"on_wake": "resume"`, as `deploy/cinema.json` does. A player refuses any other value.
 - Files that start with a dot, links that lead out of the folder and files that ffmpeg cannot read are left out.
 
 ### Add a feed of your own
 
 A Go program that imports `service` can supply a feed and operations that this repository doesn't have, such as a playlist or a camera.
 
-- Write a `media.Program`, which returns the next picture and sound when asked. `media.NewStage` turns it into a feed: it encodes, stops when nobody has watched for a while, and calls `Open` again when a viewer returns. `Open` decides where that viewer comes in.
+- Write a `media.Program`, which returns the next picture and sound when asked. `media.NewStage` turns it into a feed: it encodes, stops when nobody has watched for a while, and calls `Open` again when a viewer returns. `Open` decides where that viewer comes in. Say which it is with `on_wake` on the channel. The service cannot check this for you.
 - `media.OpenLibrary` lists and decodes the videos of a folder.
 - Pass the feed in `Config.Feeds` and name it as a channel's `source`. A feed that is a `media.Reporter` also has its changes announced and its memory kept.
 - Pass operations from `service.Own` in `Config.Operations`. The service checks the caller's right on the channel first.
 
-`tests/feeds_test.go` has a complete small example.
+`tests/feeds_test.go` has two complete small examples.
 
 A source with an `input` always plays one file or URL. `channel describe SERVICE` lists what a service adds.
 
@@ -114,7 +114,7 @@ apps/mac/build.sh
 open apps/mac/.local/Channel.app
 ```
 
-Enter the address of your network once. The app lists the channels that send video or sound and plays them with Apple's decoders. Where a service offers `play`, `pause`, `seek` and `list_videos` on a channel, it shows controls for them. If the status names a `next` video, it shows that, and a button where the service offers `skip`. Controls act for everyone watching. Volume is yours alone. The picture follows a command after about two seconds.
+Enter the address of your network once. The app lists the channels that send video or sound and plays them with Apple's decoders. Where a service offers `play`, `pause`, `seek` and `list_videos` on a channel, it shows controls for them. If the status names a `next` video, it shows that, and a button where the service offers `skip`. A channel with `on_wake` says what to expect after a break. Controls act for everyone watching. Volume is yours alone. The picture follows a command after about two seconds.
 
 The app has no key, asks for no password, and stores only the network's address, your last channel and the volume. `build.sh` signs it for this Mac only, unless you set `SIGN_AS`.
 

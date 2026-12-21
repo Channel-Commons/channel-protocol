@@ -280,7 +280,11 @@ func (a *app) find(ctx context.Context, args []string) error {
 	for _, s := range out.Services {
 		fmt.Printf("%s  %s  owner %s\n  %s\n", s.Address, s.Status, s.Owner, s.Description)
 		for _, c := range s.Channels {
-			fmt.Printf("  %s  %s %s  %s\n", c.Address, c.Delivery, c.Stream, c.Description)
+			kind := c.Delivery + " " + c.Stream
+			if c.OnWake != "" {
+				kind += ", on wake " + c.OnWake
+			}
+			fmt.Printf("  %s  %s  %s\n", c.Address, kind, c.Description)
 		}
 	}
 	if len(out.Services) == 0 {

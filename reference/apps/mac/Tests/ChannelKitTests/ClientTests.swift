@@ -13,6 +13,17 @@ final class ClientTests: XCTestCase {
         }
     }
 
+    func testComingBack() throws {
+        func channel(_ more: String) throws -> Channel {
+            try JSONDecoder().decode(Channel.self, from: Data(#"{"name":"F","description":"F","path":"/f","delivery":"broadcast","stream":"video"\#(more)}"#.utf8))
+        }
+        XCTAssertEqual(try channel(#","on_wake":"resume""#).afterABreak, "After a break, continues where it stopped")
+        XCTAssertEqual(try channel(#","on_wake":"skip_ahead""#).afterABreak, "After a break, skips ahead to where it would be")
+        XCTAssertEqual(try channel(#","on_wake":"restart""#).afterABreak, "After a break, starts from the beginning")
+        XCTAssertNil(try channel("").afterABreak)
+        XCTAssertNil(try channel(#","on_wake":"later""#).afterABreak)
+    }
+
     func testEventsInPieces() {
         let stream = Data(": joined\n\nid: 1\ndata: {\"content\":\"é one\"}\n\n: waiting\n\nid: 2\ndata: {\"content\":\"two\"}\n\n".utf8)
         for step in [1, 5, 1000] {

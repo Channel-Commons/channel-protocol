@@ -9,6 +9,7 @@
       "path": "/film",
       "delivery": "broadcast",
       "stream": "audiovideo",
+      "on_wake": "resume",
       "source": "films",
       "access": {"read": "ask"}
     },

@@ -148,7 +148,12 @@ struct BrowserView: View {
                     if !playable.isEmpty {
                         Section {
                             ForEach(playable, id: \.path) { channel in
-                                Label(channel.name, systemImage: channel.stream == "audio" ? "waveform" : "play.rectangle")
+                                Label {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(channel.name)
+                                        if let text = channel.afterABreak { Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+                                    }
+                                } icon: { Image(systemName: channel.stream == "audio" ? "waveform" : "play.rectangle") }
                                     .help(channel.description)
                                     .tag(Model.Selection(service: service.address, path: channel.path))
                             }
@@ -162,7 +167,7 @@ struct BrowserView: View {
                     }
                 }
             }
-            .navigationSplitViewColumnWidth(min: 160, ideal: 190)
+            .navigationSplitViewColumnWidth(min: 160, ideal: 220)
         } detail: {
             if let watcher = model.watcher {
                 WatchView(watcher: watcher).id(ObjectIdentifier(watcher))

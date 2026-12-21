@@ -137,3 +137,76 @@ func TestFeedsAreChecked(t *testing.T) {
 		}
 	}
 }
+
+// reel is a program with a place in time. Its picture gets brighter by 7 a
+// second from 90, like the clips of the player tests, so a viewer can tell
+// where it is.
+type reel struct {
+	*media.Stage
+	onWake string
+	began  time.Time
+	base   float64      // place at the start of this stretch
+	place  atomic.Int64 // place now, in milliseconds
+}
+
+func newReel(onWake string) *reel {
+	r := &reel{onWake: onWake, began: time.Now()}
+	r.Stage = media.NewStage("reel", r, time.Second, quiet())
+	return r
+}
+
+func (r *reel) now() float64 { return float64(r.place.Load()) / 1000 }
+func (r *reel) Wakes() bool  { return true }
+func (r *reel) Close()       {}
+func (r *reel) Open(context.Context) error {
+	switch r.onWake {
+	case protocol.Resume:
+		r.base = r.now()
+	case protocol.SkipAhead:
+		r.base = time.Since(r.began).Seconds()
+	case protocol.Restart:
+		r.base = 0
+	}
+	return nil
+}
+
+func (r *reel) Next(tick int64, _ int) media.Frame {
+	at := r.base + media.Seconds(tick)
+	r.place.Store(int64(at * 1000))
+	picture := media.Black()
+	copy(picture, bytes.Repeat([]byte{byte(90 + 7*at)}, media.Width*media.Height))
+	return media.Frame{Picture: picture}
+}
+
+func TestWhereAChannelStarts(t *testing.T) {
+	for _, onWake := range []string{protocol.Resume, protocol.SkipAhead, protocol.Restart} {
+		each(t, "STA-7 "+onWake, func(w *world) {
+			r := newReel(onWake)
+			_, s := w.serve(service.Config{Name: "reel", Description: "A picture", Owner: "ana", Feeds: map[string]media.Feed{"reel": r},
+				Channels: []service.ChannelConfig{{Source: "reel", Access: service.Policy{Read: service.Open},
+					Channel: protocol.Channel{Name: "Reel", Description: "A picture", Path: "/film", Delivery: "broadcast", Stream: "audiovideo", OnWake: onWake}}}})
+			w.access(w.ben, s, "/film", "read")
+			watch := func() *taping {
+				c, err := w.film(w.ben, s)
+				w.code("connect", err, "")
+				tape := w.tape(w.ben, s, c.URL)
+				time.Sleep(2500 * time.Millisecond)
+				tape.cut()
+				return tape
+			}
+			watch()
+			w.until("going offline", func() bool { return r.Live() == nil })
+			left := r.now()
+			found, err := w.ben.Find(w.ctx, "reel")
+			w.code("lookup", err, "")
+			same(w, "on_wake", found.Channels[0].OnWake, onWake)
+			time.Sleep(2 * time.Second)
+			same(w, "still offline", r.Live() == nil, true)
+
+			want := map[string]float64{protocol.Resume: left, protocol.SkipAhead: time.Since(r.began).Seconds(), protocol.Restart: 0}[onWake]
+			if got := w.scenes(watch()); len(got) != 1 || !near(got[0].from, want, 0.8) {
+				w.t.Fatalf("started with %v, want %.1f. It went offline at %.1f", got, want, left)
+			}
+		})
+	}
+}

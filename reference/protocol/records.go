@@ -26,6 +26,10 @@ const (
 	Live    = "live"
 	Offline = "offline"
 
+	Resume    = "resume" // where a channel starts when it wakes
+	SkipAhead = "skip_ahead"
+	Restart   = "restart"
+
 	Read  = "read"
 	Write = "write"
 )
@@ -43,6 +47,7 @@ type Channel struct {
 	Delivery    string `json:"delivery"`
 	Stream      string `json:"stream"`
 	QueueMode   string `json:"queue_mode,omitempty"`
+	OnWake      string `json:"on_wake,omitempty"`
 }
 
 type Service struct {
@@ -171,6 +176,13 @@ func CheckChannels(channels []Channel) error {
 			return Errorf(InvalidRequest, "broadcast %s cannot have a queue_mode", c.Path)
 		default:
 			return Errorf(InvalidRequest, "unknown delivery type %q", c.Delivery)
+		}
+		switch {
+		case c.OnWake == "":
+		case c.Delivery == Queue:
+			return Errorf(InvalidRequest, "queue %s cannot have on_wake", c.Path)
+		case c.OnWake != Resume && c.OnWake != SkipAhead && c.OnWake != Restart:
+			return Errorf(InvalidRequest, "on_wake of %s must be resume, skip_ahead or restart", c.Path)
 		}
 	}
 	return nil

@@ -175,6 +175,10 @@ func (c *Client) Open(ctx context.Context, s *protocol.Service, url string) (*ht
 
 // Open requests a URL with a bearer token.
 func Open(ctx context.Context, h *http.Client, url, bearer string) (*http.Response, error) {
+	return agree(ctx, func(ctx context.Context) (*http.Response, error) { return open(ctx, h, url, bearer) })
+}
+
+func open(ctx context.Context, h *http.Client, url, bearer string) (*http.Response, error) {
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err

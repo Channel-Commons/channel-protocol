@@ -3,11 +3,13 @@ import Foundation
 /// Calls a network and its services over REST. It has no key: the network
 /// must recognise this device from its connection.
 public actor Client {
-    public static let revision = "draft-2026-12-21.2"
+    /// The drafts this app works with, newest first.
+    static let revisions = ["draft-2026-12-21.3", "draft-2026-12-21.2"]
     public nonisolated let entry: URL
     private let session: URLSession
     private var described: [String: Description] = [:]
     private var recognised: String?
+    private var older: [String: String] = [:] // the revision to use with a host that refused the newest
     private var tokens: [String: (value: String, until: Date)] = [:]
 
     public init(entry: URL) {
@@ -139,11 +141,24 @@ public actor Client {
     private func headers(_ request: URLRequest) -> URLRequest {
         var r = request
         r.cachePolicy = .reloadIgnoringLocalCacheData
-        r.setValue(Self.revision, forHTTPHeaderField: "Channel-Revision")
+        r.setValue(older[Self.origin(r)] ?? Self.revisions[0], forHTTPHeaderField: "Channel-Revision")
         return r
     }
 
+    private static func origin(_ r: URLRequest) -> String { "\(r.url?.host() ?? ""):\(r.url?.port ?? 0)" }
+
+    /// Sends a request, and once more if the service only knows an older draft.
+    /// Every service is described first, so later requests already know.
     private func send(_ r: URLRequest) async throws -> Data {
+        do { return try await sendOnce(r) } catch let f as Failure where f.code == "unsupported_revision" {
+            let known = Self.revisions.first { f.supported?.contains($0) == true }
+            guard let known, known != r.value(forHTTPHeaderField: "Channel-Revision") else { throw f }
+            older[Self.origin(r)] = known
+            return try await sendOnce(headers(r))
+        }
+    }
+
+    private func sendOnce(_ r: URLRequest) async throws -> Data {
         let (data, response) = try await reach { try await self.session.data(for: r) }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else { throw failure(data, status) }

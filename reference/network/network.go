@@ -237,7 +237,7 @@ func (n *Network) describe(s *rpc.Server) protocol.Description {
 	if n.canSignIn() {
 		ways = append(ways, protocol.ByOAuth)
 	}
-	d := protocol.Description{Role: "network", Revisions: []string{protocol.Revision}, Registered: true,
+	d := protocol.Description{Role: "network", Revisions: protocol.Revisions, Registered: true,
 		Network: protocol.NetworkInfo{Name: n.cfg.Name, Key: n.s.Key.Public(), Identification: ways}, Key: n.s.Key.Public(),
 		Interfaces: protocol.Interfaces{REST: n.cfg.URL, MCP: n.cfg.URL + "/mcp"},
 		Service: protocol.Service{Name: "network", Description: "Registers identities and services", Address: n.cfg.Address,

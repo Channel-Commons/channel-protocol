@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -39,7 +40,8 @@ func Direct(h *http.Client) *http.Client {
 
 type revisionKey struct{}
 
-// WithRevision asks for a revision in calls made with the context.
+// WithRevision asks for a revision in calls made with the context. Without one,
+// or with "", a call uses the newest that both sides know.
 func WithRevision(ctx context.Context, revision string) context.Context {
 	return context.WithValue(ctx, revisionKey{}, revision)
 }
@@ -48,11 +50,32 @@ func setHeaders(r *http.Request, bearer string) {
 	if bearer != "" {
 		r.Header.Set("Authorization", "Bearer "+bearer)
 	}
-	revision, ok := r.Context().Value(revisionKey{}).(string)
-	if !ok {
+	revision := asked(r.Context())
+	if revision == "" {
 		revision = protocol.Revision
 	}
 	r.Header.Set("Channel-Revision", revision)
+}
+
+func asked(ctx context.Context) string {
+	revision, _ := ctx.Value(revisionKey{}).(string)
+	return revision
+}
+
+// agree repeats a call that an older service refused, with a revision it knows.
+// A service refuses a revision before it does anything else.
+func agree[T any](ctx context.Context, call func(context.Context) (T, error)) (T, error) {
+	out, err := call(ctx)
+	var refusal *protocol.Error
+	if asked(ctx) != "" || !errors.As(err, &refusal) || refusal.Code != protocol.UnsupportedRevision {
+		return out, err
+	}
+	for _, revision := range protocol.Revisions[1:] {
+		if slices.Contains(refusal.Supported, revision) {
+			return call(WithRevision(ctx, revision))
+		}
+	}
+	return out, err
 }
 
 func unreachable(err error) error {
@@ -81,7 +104,7 @@ func (t *REST) operation(ctx context.Context, base, name string) (protocol.Opera
 	if known == nil {
 		var d protocol.Description
 		// The revision asked for belongs to the caller's operation, not to this lookup.
-		if err := t.Call(WithRevision(ctx, protocol.Revision), base, "", "describe", nil, &d, nil); err != nil {
+		if err := t.Call(WithRevision(ctx, ""), base, "", "describe", nil, &d, nil); err != nil {
 			return protocol.Operation{}, err
 		}
 		known = map[string]protocol.Operation{}
@@ -119,6 +142,11 @@ func (t *REST) Call(ctx context.Context, base, bearer, name string, in, out any,
 
 // Use calls an operation that the caller already knows.
 func (t *REST) Use(ctx context.Context, base, bearer string, op protocol.Operation, in, out any) error {
+	_, err := agree(ctx, func(ctx context.Context) (any, error) { return nil, t.use(ctx, base, bearer, op, in, out) })
+	return err
+}
+
+func (t *REST) use(ctx context.Context, base, bearer string, op protocol.Operation, in, out any) error {
 	raw, err := json.Marshal(in)
 	if err != nil {
 		return err
@@ -240,7 +268,7 @@ func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func (t *MCP) open(ctx context.Context, base, bearer string) (*mcpSession, error) {
 	id := [2]string{base, bearer}
-	if revision, ok := ctx.Value(revisionKey{}).(string); ok {
+	if revision := asked(ctx); revision != "" {
 		id[1] += " " + revision
 	}
 	t.mu.Lock()
@@ -277,6 +305,11 @@ func (t *MCP) open(ctx context.Context, base, bearer string) (*mcpSession, error
 }
 
 func (t *MCP) Call(ctx context.Context, base, bearer, name string, in, out any, onItem func(protocol.Item)) error {
+	_, err := agree(ctx, func(ctx context.Context) (any, error) { return nil, t.call(ctx, base, bearer, name, in, out, onItem) })
+	return err
+}
+
+func (t *MCP) call(ctx context.Context, base, bearer, name string, in, out any, onItem func(protocol.Item)) error {
 	s, err := t.open(ctx, base, bearer)
 	if err != nil {
 		return err

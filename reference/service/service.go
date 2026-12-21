@@ -138,6 +138,8 @@ func New(cfg Config) (*Service, error) {
 			return nil, fmt.Errorf("queue %s cannot have a source", c.Path)
 		case c.Source != "" && s.sources[c.Source] == nil:
 			return nil, fmt.Errorf("channel %s names an unknown source", c.Path)
+		case cfg.Sources[c.Source].Folder != "" && c.OnWake != "" && c.OnWake != protocol.Resume:
+			return nil, fmt.Errorf("channel %s plays files, so its on_wake can only be resume", c.Path)
 		}
 		if c.Delivery == protocol.Queue {
 			if q := s.st.Queues[c.Path]; q == nil {
@@ -367,7 +369,7 @@ func (s *Service) Handler() http.Handler {
 func (s *Service) describe(ctx context.Context, _ *rpc.Caller, _ protocol.Empty) (protocol.Description, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	d := protocol.Description{Role: "service", Revisions: []string{protocol.Revision}, Network: s.st.Network,
+	d := protocol.Description{Role: "service", Revisions: protocol.Revisions, Network: s.st.Network,
 		Key: s.st.Key.Public(), Registered: s.st.Registered,
 		Interfaces: protocol.Interfaces{REST: s.cfg.URL, MCP: s.cfg.URL + "/mcp"},
 		Service: protocol.Service{Name: s.cfg.Name, Description: s.cfg.Description, URL: s.cfg.URL,

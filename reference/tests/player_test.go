@@ -57,7 +57,7 @@ func theater(t *testing.T, idle int) service.Config {
 	return service.Config{Name: "theater", Description: "Plays what it is asked to", Owner: "ana",
 		Sources: map[string]media.Config{"screen": {Folder: dir, IdleSeconds: idle}},
 		Channels: []service.ChannelConfig{
-			{Source: "screen", Channel: protocol.Channel{Name: "Film", Description: "The film", Path: "/film", Delivery: "broadcast", Stream: "audiovideo"}},
+			{Source: "screen", Channel: protocol.Channel{Name: "Film", Description: "The film", Path: "/film", Delivery: "broadcast", Stream: "audiovideo", OnWake: "resume"}},
 			{Source: "screen", Access: service.Policy{Read: service.Open}, Channel: protocol.Channel{Name: "Status", Description: "What is playing",
 				Path: "/status", Delivery: "broadcast", Stream: "text"}}}}
 }

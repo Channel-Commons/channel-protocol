@@ -6,6 +6,7 @@ import (
 
 	"github.com/Channel-Commons/channel-protocol/reference/client"
 	"github.com/Channel-Commons/channel-protocol/reference/protocol"
+	"github.com/Channel-Commons/channel-protocol/reference/service"
 )
 
 func TestRegistration(t *testing.T) {
@@ -88,6 +89,32 @@ func TestServices(t *testing.T) {
 		_, err = w.ana.Send(w.ctx, "m-2", offer)
 		w.code("queue without a mode", err, protocol.InvalidRequest)
 	})
+	each(t, "SVC-11", func(w *world) {
+		values := []string{"resume", "skip_ahead", "restart"}
+		cfg := text()
+		cfg.Channels = nil
+		for _, v := range values {
+			cfg.Channels = append(cfg.Channels, service.ChannelConfig{Channel: protocol.Channel{Name: v, Description: "News", Path: "/" + v[:4], Delivery: "broadcast", Stream: "text", OnWake: v}})
+		}
+		r, _ := w.serve(cfg)
+		var found protocol.ServiceList
+		w.code("search", w.ben.Root(w.ctx, "search", protocol.SearchRequest{Q: "helpdesk"}, &found), "")
+		for i, v := range values {
+			same(w, "on_wake", found.Services[0].Channels[i].OnWake, v)
+		}
+		d, err := w.ben.Describe(w.ctx, r.url)
+		w.code("describe", err, "")
+		same(w, "nothing left to register", d.Offered == nil, true)
+		change := func(c protocol.Channel) error {
+			_, err := w.ana.Send(w.ctx, client.NewID(), protocol.Message{Type: "service.update", Body: protocol.MessageBody{Name: "helpdesk", Channels: []protocol.Channel{c}}})
+			return err
+		}
+		c := cfg.Channels[0].Channel
+		c.OnWake = "later"
+		w.code("unknown value", change(c), protocol.InvalidRequest)
+		c.OnWake, c.Delivery, c.QueueMode = "resume", "queue", "remove"
+		w.code("a queue", change(c), protocol.InvalidRequest)
+	})
 	each(t, "SVC-URL", func(w *world) {
 		w.assign = true
 		w.startRoot()
@@ -167,7 +194,7 @@ func TestIdentity(t *testing.T) {
 		old := client.WithRevision(w.ctx, "draft-2001-01-01")
 		err := w.ben.Do(old, s, "list_access", protocol.AccessList{}, nil)
 		w.code("revision", err, protocol.UnsupportedRevision)
-		same(w, "supported", protocol.AsError(err).Supported, []string{protocol.Revision})
+		same(w, "supported", protocol.AsError(err).Supported, protocol.Revisions)
 		err = w.ben.Do(w.ctx, s, "request_access", map[string]string{"channel": "/answers", "rihgt": "read"}, nil)
 		w.code("unknown field", err, protocol.InvalidRequest)
 	})

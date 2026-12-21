@@ -121,9 +121,9 @@ func Emit(ctx context.Context, item protocol.Item) {
 
 // Check applies the revision, readiness and credential rules.
 func (s *Server) Check(h http.Header, public bool) (*Caller, error) {
-	if want := h.Get("Channel-Revision"); want != "" && want != protocol.Revision {
+	if want := h.Get("Channel-Revision"); want != "" && !slices.Contains(protocol.Revisions, want) {
 		return nil, &protocol.Error{Code: protocol.UnsupportedRevision,
-			Message: "this service does not support that revision", Supported: []string{protocol.Revision}}
+			Message: "this service does not support that revision", Supported: protocol.Revisions}
 	}
 	if public {
 		return &Caller{}, nil

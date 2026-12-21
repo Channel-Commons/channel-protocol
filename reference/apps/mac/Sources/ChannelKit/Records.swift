@@ -20,6 +20,17 @@ public struct Channel: Decodable, Sendable, Equatable {
     public let path: String
     public let delivery: String
     public let stream: String
+    let on_wake: String?
+    /// What to tell people about coming back when nobody was watching, or nil if
+    /// the service promises nothing this app knows. The place is shared by everyone.
+    public var afterABreak: String? {
+        switch on_wake {
+        case "resume": "After a break, continues where it stopped"
+        case "skip_ahead": "After a break, skips ahead to where it would be"
+        case "restart": "After a break, starts from the beginning"
+        default: nil
+        }
+    }
     /// Whether this app can play it.
     public var plays: Bool { delivery == "broadcast" && ["video", "audio", "audiovideo"].contains(stream) }
 }
@@ -104,6 +115,7 @@ public struct PlayerStatus: Codable, Sendable, Equatable {
 public struct Failure: Error, Decodable, Sendable, Equatable, LocalizedError {
     public let code: String
     public let message: String
-    public init(code: String, message: String) { self.code = code; self.message = message }
+    let supported: [String]? // the revisions of a service that refused ours
+    public init(code: String, message: String) { (self.code, self.message, supported) = (code, message, nil) }
     public var errorDescription: String? { message }
 }

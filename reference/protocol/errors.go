@@ -8,7 +8,11 @@ import (
 )
 
 // Revision is the draft this implementation follows.
-const Revision = "draft-2026-12-21.2"
+const Revision = "draft-2026-12-21.3"
+
+// Revisions are those it also works with, newest first. The latest only adds an
+// optional field.
+var Revisions = []string{Revision, "draft-2026-12-21.2"}
 
 // Error codes from spec/draft/records.md.
 const (
