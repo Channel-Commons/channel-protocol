@@ -12,7 +12,7 @@ There are no published Channel Protocol releases.
 
 - Added a [network root, service and client](reference/README.md) for testing the draft. It has no version of its own yet. It has [broadcast a film between two machines](docs/integrations/2026-12-21-film-broadcast-on-tailscale.md).
 - Added a player that shows files from a folder on request, as a test of channel state and service operations. Services with an `input` work as before.
-- Added recognition of people from their Tailscale device, sign-in for AI apps, and `call_service`. A network without a `-config` file keeps asking for keys. [Codex has controlled a film](docs/integrations/2026-12-21-controlled-film-on-tailscale.md) this way.
+- Added recognition of people from their Tailscale device, sign-in for AI apps, and `call_service`. A network without a `-config` file keeps asking for keys. [Codex and Claude Code have controlled a film](docs/integrations/2026-12-21-controlled-film-on-tailscale.md) this way.
 - Added a [player for the Mac](reference/README.md#watch-on-a-mac).
 
 ### Protocol

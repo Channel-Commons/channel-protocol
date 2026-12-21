@@ -1,7 +1,7 @@
 # AI app controls a film through the network
 
 - 2026-12-21. Not yet reviewed by a maintainer
-- **Result:** pass with Codex, after two fixes. Claude Code signed in and connected, but has not yet controlled the film. The AI apps are independent software. One implementation held every other role
+- **Result:** pass with Codex and Claude Code, after two fixes. The AI apps are independent software. One implementation held every other role
 - **Revision:** `draft-2026-12-21.2`, in review. Observations ran on source commits `19f1f81` and `0625fff`. The Mac player's restart fix is in [pull request 11](https://github.com/Channel-Commons/channel-protocol/pull/11)
 - **Proposals:** [identification](../../proposals/identification.md), [channel state](../../proposals/channel-state.md) and [service operations](../../proposals/service-operations.md)
 - **Related cases:** STA-1 to STA-6, OPS-1 to OPS-6 and SGN-1 to SGN-6 in the [conformance list](../../spec/conformance/README.md)
@@ -34,7 +34,7 @@ Follow [Run it on a Tailscale network](../../reference/README.md#run-it-on-a-tai
 | The listed device needs no key | `channel join` and the Mac player worked with no stored credential |
 | Another device of the same account is refused | HTTP 401 for a token and 403 for the sign-in page |
 | Each AI app finds the sign-in by itself | Both did, from the network's address alone, and both needed one click |
-| A request in words changes the film | Codex: "put Sintel on and skip to two minutes" led to `list_videos`, then `play` with a position |
+| A request in words changes the film | Codex: "put Sintel on and skip to two minutes" led to `list_videos`, then `play` with a position. Claude Code: the same request started the paused film at two minutes |
 | The request passes through the network | `jarvis` logged each change with `act` as the network and the app's name |
 | Viewers stay connected through a change | One recording ran through it, and the Mac player followed |
 | The picture follows soon | 1.75 to 1.78 seconds after each of six commands |
@@ -49,7 +49,8 @@ An independent read of the sign-in code, before the last restart, found gaps tha
 
 ## Limits and next action
 
-- Claude Code signed in, connected and listed the tools. A request in words from it has not been tried yet. That is the next check.
+- Claude Code started and moved a film that was already chosen. Only Codex changed from one film to another.
+- Neither app was asked to pause or stop.
 - Removing an app was tested only by the automated suite, not with a real app.
 - One person, one laptop and one server on a local network. Delay over a slower link was not measured.
 - One implementation held every role except the AI apps, so this supports no claim about independent services or clients.
