@@ -2,7 +2,7 @@
 
 The network root is also an MCP server, at `/mcp` on its address. An AI app that connects there sees every online service's operations as tools, such as `cinema__play` or `loop__play_address`, and the network's own, such as `search`. Each call goes through the network to the service, which checks the person's rights as for any other client.
 
-This works with Claude Code, Codex and OpenCode, running on a device that the network recognises. Claude's Chat tab and other apps that connect from the internet cannot reach a tailnet.
+This works with Claude Code, Codex and OpenCode, running on a device that the network recognises, or on a server once you approve them from such a device. Claude's Chat tab and other apps that connect from the internet cannot reach a tailnet.
 
 ## How signing in works
 
@@ -41,6 +41,25 @@ Each opens the network's page in your browser. Click Allow. Start a new session 
 
 Try: "Which channels are on the network?", then "Put the second video on the loop" or whatever your services offer.
 
+## An app on a server
+
+An app can also run on a server, such as one where your agents work. The server is not one of your devices in `network.json`, and should not be: everything on it would then act as you. Instead, you approve the one app from your own computer, and only that app gets a token.
+
+1. **The server must find the network by name.** Check with `curl -sI https://channel.example.ts.net/`. If the name does not resolve, turn on Tailscale's DNS there with `sudo tailscale set --accept-dns=true`, or add the network's tailnet address to `/etc/hosts`.
+2. **Add the network on the server,** as above, with a fixed port for the sign-in's reply where the app needs one.
+3. **Start the sign-in on the server** over SSH from your computer, forwarding that port. The app prints a link.
+4. **Open the link on your computer** and click Allow. The network knows you from your computer. Your browser then returns to `127.0.0.1` on that port, and SSH carries it to the app on the server.
+
+| App | Add on the server | Sign in, from your computer |
+| --- | --- | --- |
+| Claude Code | `claude mcp add --transport http --scope user --callback-port 19877 channel https://channel.example.ts.net/mcp` | `ssh -t -L 19877:127.0.0.1:19877 SERVER claude`, then `/mcp`, `channel`, Authenticate |
+| Codex | `codex mcp add channel --url https://channel.example.ts.net/mcp` | `ssh -t SERVER codex mcp login channel --no-browser`. After Allow, your browser cannot open the `127.0.0.1` address it returns to. Copy that address and paste it into Codex. No forwarding needed |
+| OpenCode | `opencode mcp add channel --url https://channel.example.ts.net/mcp --global`, then add `"oauth": {"callbackPort": 19876}` to its entry in `~/.config/opencode/opencode.json` | `ssh -t -L 19876:127.0.0.1:19876 SERVER opencode mcp auth channel` |
+
+The code in the reply is valid for one minute, so return to the app soon after you click Allow.
+
+Anyone who can use the app's files on that server can use its token, within the app's limits: never to let people in or register services. `./channel app list` shows it, and `./channel app remove ID` ends it at once.
+
 ## Check and remove
 
 ```sh
@@ -59,6 +78,7 @@ Try: "Which channels are on the network?", then "Put the second video on the loo
 | You see | Why | Do |
 | --- | --- | --- |
 | "This app cannot sign in", and that it is not on this network's list | Its description's address is missing from `apps` | Add it and restart the network |
+| The name does not resolve, or `could not connect`, on a server | The server does not use Tailscale's DNS | See [An app on a server](#an-app-on-a-server) |
 | "This device is not recognised" | The browser runs on a device that is not in `devices` | Sign in from a listed device, or add this one |
 | No tools from a service | The service is offline, or the session started before the service registered | `./channel find`, then start a new session |
 | `access_denied` from a tool | You have no right on that channel, or only `read` | The owner grants it with `./channel access grant` |
