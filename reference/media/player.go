@@ -108,9 +108,9 @@ func notify(c chan struct{}) {
 func (p *Player) Now() (Status, Position) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	s := Status{State: protocol.Offline, Mode: p.now.Mode, Video: p.now.Video, Position: p.now.At}
+	s := Status{State: protocol.Offline, Mode: p.now.Mode, Video: p.now.Video, Position: math.Round(p.now.At*1000) / 1000}
 	if t, err := p.Timeline(outputs[0]); err == nil {
-		at := float64(p.pumped) / rate
+		at := math.Round(float64(p.pumped)/rate*1000) / 1000
 		s.State, s.Timeline, s.MediaTime = protocol.Live, t.ID, &at
 	}
 	return s, p.now

@@ -66,7 +66,7 @@ To stop, run `docker compose down`. Add `-v` to delete all identities, keys and 
 
 A source with a `folder` is a player. It adds the operations `list_videos`, `player_status`, `play`, `pause`, `seek` and `stop` to the service.
 
-- Every video is converted to 1280 by 720 at 30 frames a second, so viewers stay connected when the film changes. Expect two to three processor cores while it is live.
+- Every video is converted to 1280 by 720 at 30 frames a second, so viewers stay connected when the film changes. On a 12-thread desktop processor that takes a little over one core while the channel is live.
 - The channel goes offline on `stop`, and after five minutes without viewers (`idle_seconds`). A viewer with access wakes it, except after `stop`. The position survives a restart.
 - Files that start with a dot, links that lead out of the folder and files that ffmpeg cannot read are left out.
 
