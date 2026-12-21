@@ -17,7 +17,7 @@ Items have a `sequence` that increases in the order the service accepted them.
 
 An unacknowledged item MUST become available again at its original position when its lease ends. Delivery is at least once. Strict order holds for one reader that acknowledges each item before pulling the next. With competing readers, a returned item can arrive after later ones.
 
-Acknowledging a lease that ended and was not renewed is `conflict`. The reader should expect the item to be delivered again.
+Acknowledging a lease that ended and was not renewed is `conflict`, and the reader should expect the item to be delivered again. A lease that the reader was never given is also `conflict`.
 
 ### Lost replies
 
@@ -25,7 +25,7 @@ In `retain` mode, a reader that pulls again before acknowledging receives the sa
 
 ### Clips
 
-An item holds text in `content`, or bytes in `content_base64` with a `media_type`. When a reader pulls an item that holds bytes, the result has a `url` instead. The URL works for that identity while the lease lasts. A service MAY also give a `stream_url` that sends the clip at playing speed. Neither transfer consumes the item. Only `ack_item` does.
+An item holds text in `content`, or bytes in `content_base64` with a `media_type`. When a reader pulls an item that holds bytes, the result has a `url` instead. The URL works for that identity while the lease lasts, and opening it needs the same bearer token as other requests. A service MAY also give a `stream_url` that sends the clip at playing speed. Neither transfer consumes the item. Only `ack_item` does.
 
 ## Broadcast
 
@@ -39,7 +39,7 @@ A listener MUST NOT slow the sender. A service MUST disconnect a listener that f
 | --- | --- |
 | `url` | Where to open the stream, directly at the service |
 | `transport` | `sse` for text, `http-fmp4` for media |
-| `media_type` | What the stream contains |
+| `media_type` | What the stream contains. For `sse` it is `text/event-stream` |
 | `state` | `live` or `offline`. See [channel state](#channel-state) |
 | `parts` | For media, the parts that will be sent |
 | `timeline` | For live media, the shared timeline, described below |
@@ -52,7 +52,7 @@ A channel is `live` when it is sending and `offline` when it is working as inten
 
 A listener MAY open an `offline` channel. The service MUST accept the request and send nothing until the channel is live. When a media channel goes offline, the service MUST end its open streams. A listener that still wants the channel opens it again and waits.
 
-A service MAY wake a channel when a listener calls `connect` or opens it. It MUST check the credential and `read` first. When it takes a channel offline, and what else wakes it, is its own choice.
+A service MAY wake a channel when a listener calls `connect` or opens it. It MUST check the credential and `read` first. When it takes a channel offline, and what else wakes it, is its own choice. So a channel can stay `offline` after a listener opens it, for example a film player with no film chosen. `on_wake` does not say that listening wakes it.
 
 `unavailable` means that something is wrong. A service MUST NOT use it for a channel that is only offline.
 
@@ -82,4 +82,4 @@ A client MUST NOT promise anything about the start when the field is absent or h
 
 ### Timelines
 
-A `timeline` has an `id` and an `epoch`, the wall-clock time at which media time was zero. Channels with the same timeline `id` were cut from one source, and equal media times belong together. A text item that belongs to a timeline carries `timeline` and `media_time` in seconds. A new `id` means the source restarted, and earlier positions no longer apply.
+A `timeline` has an `id` and an `epoch`, the wall-clock time at which media time was zero. Channels with the same timeline `id` were cut from one source, and equal media times belong together. The timestamps in an `http-fmp4` stream are media times, so they do not start at zero for a listener who joins later. A text item that belongs to a timeline carries `timeline` and `media_time` in seconds. A new `id` means the source restarted, and earlier positions no longer apply.

@@ -17,7 +17,7 @@ No input.
 | `role` | `network` for a network root, `service` for any other service |
 | `revisions` | Supported revisions, newest first |
 | `network` | The [network](#network-object) this service belongs to |
-| `service` | The [service record](records.md#service). For a root, its `address` is the `audience` of tokens for the root |
+| `service` | The [service record](records.md#service). For a root, its `address` is the `audience` of tokens for the root. Before registration it is what the service proposes: `name`, `description`, `channels` and `owner`. Other fields mean nothing yet |
 | `key` | Public key of this service or root |
 | `registered` | `true` once the network lists the service. Always `true` for a root |
 | `consent` | Optional. A signed [consent](identity-and-access.md#ownership), while the service is not registered |
@@ -46,7 +46,7 @@ No input.
 | --- | --- |
 | `grants` | A list of [grants](#grant-object). It can be empty |
 
-The owner's own rights are not listed, because no grant holds them. A client recognises the owner from `owner` in the service record.
+The owner's own rights are not listed, because no grant holds them. `request_access` still answers the owner with `granted`. A client recognises the owner from `owner` in the service record.
 
 ### decide_access
 
@@ -62,7 +62,7 @@ The owner's own rights are not listed, because no grant holds them. A client rec
 | --- | --- |
 | `grant` | The [grant](#grant-object) after the decision |
 
-The owner can decide without a request, and can change a decision by making another.
+The owner's own rights cannot be decided, so naming the owner is `invalid_request`. The owner can decide without a request, and can change a decision by making another.
 
 ### connect
 
@@ -154,7 +154,7 @@ A service chooses how large an item can be. A larger one is `invalid_request`.
 
 ## Network root only
 
-The four queue operations on the root's channel `/` are as above. `content` is a [registration message](operations.md#registration-messages).
+The four queue operations on the root's channel `/` are as above. `content` is a [registration message](operations.md#registration-messages), and the item's `media_type` is `application/json`.
 
 ### issue_token
 
@@ -265,7 +265,7 @@ No input.
 | `name` | Name of the operation, and of its MCP tool |
 | `description` | What it does |
 | `method` | HTTP method |
-| `path` | Path after the base URL. A name in braces is replaced by that input |
+| `path` | Path after the base URL. A name in braces is replaced by that input. For `listen` it is `{channel}`, and its other inputs are only for MCP |
 | `input` | JSON Schema of the input |
 | `channel` | Only for [an operation that the service adds](operations.md#a-services-own-operations) |
 | `right` | Only for such an operation |

@@ -22,6 +22,7 @@ There are no published Channel Protocol releases.
 - Added, in revision `draft-2026-12-21.2`: [identification](proposals/identification.md) chosen by each network, [live and offline channels](proposals/channel-state.md) and [operations that a service adds](proposals/service-operations.md). All three proposals are accepted. The draft is not released. A service that follows the earlier revision would let an app decide access.
 - Added, in revision `draft-2026-12-21.3`: [where a channel starts when it wakes](proposals/on-wake.md), as an optional field `on_wake` in a channel's record. The proposal is accepted. The draft is not released. A network that follows an earlier revision refuses a registration with the field, so update networks first. Everything else works between the two revisions.
 - Added [inputs and results](spec/draft/messages.md), which lists the fields of every operation. They were implied by the accepted proposals and used by the reference implementation, but the draft did not name them. No behavior changes, so the revision stays the same.
+- Clarified details that [two programs written from the draft alone](docs/integrations/2026-12-21-two-programs-from-the-draft.md) had to guess.
 
 There is no earlier behavior to migrate from.
 

@@ -42,7 +42,7 @@ A service MUST check the signature with the network's key, the issuer, its own a
 
 ## Apps
 
-An app acts for an identity after the person has allowed it. On a network that offers `oauth`, the root is the authorization server, and each service and the root is a resource. A service MUST publish protected resource metadata that names the root. At the MCP endpoint, a request that carries neither a valid token nor `Channel-Revision` gets HTTP `401` with a link to that metadata, so that an app that does not know this draft can find where to sign in. The access token is a `channel-token` whose `aud` is the address of the requested resource, with the app's name in `app`.
+An app acts for an identity after the person has allowed it. On a network that offers `oauth`, the root is the authorization server, and each service and the root is a resource. A service MUST publish protected resource metadata that names the root. At the MCP endpoint on such a network, a request that carries neither a valid token nor `Channel-Revision` gets HTTP `401` with a link to that metadata, so that an app that does not know this draft can find where to sign in. The access token is a `channel-token` whose `aud` is the address of the requested resource, with the app's name in `app`.
 
 A service MUST refuse `decide_access` with `access_denied` when the token has `app`. The root MUST refuse registration messages and changes to apps in the same way. Otherwise an app has the rights of the identity. When the root forwards a request, it MUST issue a new token that keeps `app`, and MUST NOT pass on the one it received.
 
@@ -56,7 +56,7 @@ A service cannot be registered without an owner. The service process signs a con
 
 The network MUST refuse with `access_denied` when the sender has no identity, when the consent was not signed by the key it names, or when it names another owner. One identity can own many services.
 
-Until its registration is visible at the network, a service MUST refuse every operation except `describe` with `unavailable`.
+Until its registration is visible at the network, a service MUST refuse every operation except `describe` with `unavailable`. It can look up its own name with `get_service` and a proof. The root answers `access_denied` to the key of a service that is not registered, or no longer is.
 
 The owner has every right on every channel, and is the only identity that can decide access. This cannot be withdrawn.
 

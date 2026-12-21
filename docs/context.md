@@ -1,6 +1,6 @@
 # Current project context
 
-**Next action.** Someone outside the project builds a client from the [draft](../spec/draft/README.md) alone. The [reference implementation](../reference/README.md) passes the [conformance cases](../spec/conformance/README.md) on one machine.
+**Next action.** Someone outside the project builds a client from the [draft](../spec/draft/README.md) alone. The [reference implementation](../reference/README.md) passes the [conformance cases](../spec/conformance/README.md) on one machine. Two AI agents of this project have done it, and left [seven questions](integrations/2026-12-21-two-programs-from-the-draft.md#limits-and-next-action) that need a decision.
 
 ## What is settled
 
@@ -15,7 +15,7 @@
 | Which problem and roles are in scope? | [Proposals](../proposals/README.md) | Eight proposals accepted. The example is a hypothesis |
 | Which rules apply? | [Specification area](../spec/README.md) | Unreleased draft, revision `draft-2026-12-21.3` |
 | Which version can a provider implement? | [Release history](../CHANGELOG.md) | None |
-| What works between providers? | [Integration evidence](integrations/README.md) | Two trials. An independent AI app controlled a film. One implementation held every other role |
+| What works between providers? | [Integration evidence](integrations/README.md) | Three trials. An independent AI app controlled a film. AI agents of this project wrote a client and a service from the draft alone |
 | What remains before external patches? | [Publication checklist](maintainers/publication.md) | Terms, private contact and live checks pending |
 
 ## Pass work to the next person

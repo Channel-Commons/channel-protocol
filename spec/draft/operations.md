@@ -7,9 +7,9 @@ Unreleased draft. See the [draft index](README.md) for status and conventions.
 Every service, including the network root, MUST offer each operation of its role through REST and MCP. The two MUST accept the same input and give the same result or error code.
 
 - **REST.** JSON over HTTPS. `GET` operations take input from the query string, and others from a JSON body. A name in braces is taken from the path.
-- **MCP.** Streamable HTTP at `/mcp`. Each operation is a tool with the same name. The result is the tool's structured content.
+- **MCP.** Streamable HTTP at `/mcp`. The two sides agree on an MCP version as MCP describes. Each operation is a tool with the same name. The result is the tool's structured content.
 
-Both use `Authorization: Bearer <credential>` with a credential from [identity and access](identity-and-access.md). `describe` needs none. The fields of each operation are in [inputs and results](messages.md).
+Both use the HTTP header `Authorization: Bearer <credential>` with a credential from [identity and access](identity-and-access.md). `describe` needs no credential. [`Channel-Revision`](README.md#revisions) is an HTTP header on both too. The fields of each operation are in [inputs and results](messages.md).
 
 ## Every service
 
@@ -62,6 +62,8 @@ A service MAY offer operations that this draft does not define. It MUST list eac
 | `right` | `read` or `write`, the right it needs on that channel |
 | `read_only` | `true` if it changes nothing |
 
+The listing does not describe the result, so `description` is where a service says what it returns.
+
 Every other rule for operations applies, including both interfaces, unknown input fields, errors and [grants](identity-and-access.md#grants). `write` on a broadcast channel covers operations that control what it sends.
 
 Through `call_service`, a client gives `service`, `operation` and an `input` object. The root MUST forward only operations that carry a `right` in the service's description, and MUST answer `not_found` for others. The result or error is the service's own. A root MAY also present each operation as an MCP tool of its own, named after the service and the operation.
@@ -86,7 +88,7 @@ The network answers with an item on the same queue, addressed to the sender's ke
 {"in_reply_to": "5b0c…", "ok": true, "identity": {"id": "ana"}}
 ```
 
-A refusal has `"ok": false` and an `error`. Only the addressed key can inspect or pull a reply. An empty pull gives no hint about replies held for others.
+A refusal has `"ok": false` and an `error`. The reply can arrive later than the answer to `write_item`, so a client pulls until it has it. Only the addressed key can inspect or pull a reply. An empty pull gives no hint about replies held for others.
 
 ## Retries
 

@@ -54,8 +54,8 @@ A failed operation returns one error object.
 
 | Code | HTTP | Meaning | Retry |
 | --- | --- | --- | --- |
-| `invalid_request` | 400 | Input is malformed, has an unknown field or breaks a limit | After correcting it |
-| `unsupported_revision` | 400 | The revision is not supported. `supported` lists those that are | With a listed revision |
+| `invalid_request` | 400 | Input is malformed, has an unknown field, breaks a limit or does not fit the channel, such as `connect` on a queue | After correcting it |
+| `unsupported_revision` | 400 | The revision is not supported. `supported`, beside `code`, lists those that are | With a listed revision |
 | `unauthenticated` | 401 | The credential is missing, expired, for another service or from another network | With a new credential |
 | `access_denied` | 403 | The identity is known and lacks the right | After access changes |
 | `not_found` | 404 | No such service, channel, operation or record | No |
