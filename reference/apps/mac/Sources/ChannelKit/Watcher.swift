@@ -16,10 +16,12 @@ public final class Watcher {
     public private(set) var status: PlayerStatus?
     public private(set) var videos: [Video] = []
     public private(set) var time: Double?
-    /// Operations of the service that act on this channel.
+    /// Operations of the service on this channel that this person may use.
     public private(set) var controls: Set<String> = []
     public private(set) var problem: String?
-    public private(set) var asked = false
+    /// Whether this person may watch. Known once a request was refused.
+    public private(set) var standing: Standing?
+    public var asked: Bool { standing == .pending }
     @ObservationIgnored public let screen = Screen()
     /// Receives a line for each change and measurement.
     @ObservationIgnored public var log: ((String) -> Void)?
@@ -98,7 +100,11 @@ public final class Watcher {
                 if ["access_denied", "not_found", "invalid_request", "unsupported_revision"].contains(f.code) {
                     screen.reset(clear: true)
                     set(.refused(f))
-                    return
+                    guard f.code == "access_denied" else { return }
+                    await admission()
+                    if Task.isCancelled { return }
+                    set(.connecting)
+                    continue
                 }
                 if f.code == "unauthenticated" { await client.forget(service) }
                 if state == .live { wait = 1 }
@@ -108,6 +114,18 @@ public final class Watcher {
             try? await Task.sleep(for: .seconds(wait))
             wait = min(wait * 2, 15)
             screen.reset(clear: false)
+        }
+    }
+
+    /// Waits until the owner lets this person in.
+    private func admission() async {
+        var early = true // a right that is there at once did not help, so wait before trying again
+        while !Task.isCancelled {
+            let now = try? await client.standing(service, channel)
+            standing = now ?? standing
+            if now?.allowed == true, !early { return }
+            early = false
+            try? await Task.sleep(for: .seconds(2))
         }
     }
 
@@ -188,14 +206,20 @@ public final class Watcher {
                 if controls.isEmpty { return }
             } catch is CancellationError {
                 continue
-            } catch { problem = problem ?? (error as? Failure)?.message }
+            } catch {
+                let f = error as? Failure
+                if f?.code != "access_denied" { problem = problem ?? f?.message } // the state says so already
+            }
             try? await Task.sleep(for: .seconds(2))
         }
     }
 
     private func subscribe() async throws {
         let d = try await client.describe(service.url, again: true)
-        controls = Set(d.operations.filter { $0.channel == channel.path }.map(\.name))
+        let mine = d.operations.filter { $0.channel == channel.path }
+        let writes = mine.contains { $0.right == "write" }
+        let may = writes ? try await client.standing(service, channel, "write").allowed : false
+        controls = Set(mine.filter { $0.right != "write" || may }.map(\.name))
         guard controls.contains("player_status") else {
             controls = []
             return
@@ -267,14 +291,13 @@ public final class Watcher {
         }
     }
 
-    /// Asks the owner to let this person watch.
+    /// Asks the owner to let this person watch. It starts by itself once they do.
     public func ask() {
-        struct Ask: Encodable, Sendable { let channel: String; let right: String }
-        struct Answer: Decodable, Sendable {}
         Task {
             do {
-                let _: Answer = try await client.call(service, "request_access", Ask(channel: channel.path, right: "read"))
-                asked = true
+                standing = try await client.ask(service, channel)
+                problem = nil
+                if standing?.allowed == true { retry() }
             } catch { problem = (error as? Failure)?.message ?? error.localizedDescription }
         }
     }

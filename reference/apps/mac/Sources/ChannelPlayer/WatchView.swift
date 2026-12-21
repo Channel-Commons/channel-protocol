@@ -49,8 +49,10 @@ struct WatchView: View {
                 if watcher.controls.contains("play"), let video = watcher.status?.video { Button("Continue \(video.title)") { watcher.play() } }
             }
         case .refused(let f) where f.code == "access_denied":
-            Notice(title: watcher.asked ? "The owner has been asked" : "You need access to watch this", detail: watcher.problem) {
-                if watcher.asked { Button("Try Again") { watcher.retry() } } else { Button("Ask for Access") { watcher.ask() } }
+            switch watcher.standing {
+            case .pending: Notice(title: "The owner has been asked", detail: "This starts by itself when they agree.") { ProgressView().controlSize(.small) }
+            case .refused, .withdrawn: Notice(title: "The owner does not let you watch this") { EmptyView() }
+            default: Notice(title: "You need access to watch this", detail: watcher.problem) { Button("Ask for Access") { watcher.ask() } }
             }
         case .refused(let f): Notice(title: "This channel cannot be played", detail: f.message) { Button("Try Again") { watcher.retry() } }
         }

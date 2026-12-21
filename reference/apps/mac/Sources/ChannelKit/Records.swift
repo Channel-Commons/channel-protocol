@@ -7,6 +7,7 @@ public struct Service: Decodable, Sendable, Equatable, Identifiable {
     public let description: String
     public let address: String
     public let url: String
+    public let owner: String?
     public let channels: [Channel]
     public let status: String?
     public var id: String { address }
@@ -23,11 +24,26 @@ public struct Channel: Decodable, Sendable, Equatable {
     public var plays: Bool { delivery == "broadcast" && ["video", "audio", "audiovideo"].contains(stream) }
 }
 
+/// Where a person stands with one right on a channel.
+public enum Standing: String, Sendable {
+    case owner, granted, pending, refused, withdrawn, expired
+    case none // never asked
+    public var allowed: Bool { self == .owner || self == .granted }
+}
+
+public struct Grant: Decodable, Sendable, Equatable {
+    public let identity: String
+    public let channel: String
+    public let right: String
+    public let status: String
+}
+
 public struct Operation: Decodable, Sendable, Equatable {
     public let name: String
     public let method: String
     public let path: String
     public let channel: String?
+    public let right: String?
 }
 
 public struct Description: Decodable, Sendable {

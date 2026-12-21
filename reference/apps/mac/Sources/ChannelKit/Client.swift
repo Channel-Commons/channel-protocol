@@ -1,12 +1,13 @@
 import Foundation
 
 /// Calls a network and its services over REST. It has no key: the network
-/// must recognise this Mac from its connection.
+/// must recognise this device from its connection.
 public actor Client {
     public static let revision = "draft-2026-12-21.2"
     public nonisolated let entry: URL
     private let session: URLSession
     private var described: [String: Description] = [:]
+    private var recognised: String?
     private var tokens: [String: (value: String, until: Date)] = [:]
 
     public init(entry: URL) {
@@ -36,15 +37,41 @@ public actor Client {
         return found
     }
 
-    /// Finds the services this person may see.
-    public func services() async throws -> [Service] {
+    /// Finds the services this person may see, or those that match some words.
+    public func services(matching words: String = "") async throws -> [Service] {
         struct Found: Decodable { let services: [Service] }
-        let found: Found = try await call(nil, "search", Empty())
+        let found: Found = try await call(nil, "search", Empty(), query: words.isEmpty ? [] : [URLQueryItem(name: "q", value: words)])
         return found.services
     }
 
+    /// Who the network says this person is.
+    public func identity() async throws -> String {
+        if let known = recognised { return known }
+        _ = try await token(try await describe().service.address)
+        return recognised ?? ""
+    }
+
+    /// Whether this person may use a channel. Unlike `connect`, asking this
+    /// does not wake an offline channel.
+    public func standing(_ service: Service, _ channel: Channel, _ right: String = "read") async throws -> Standing {
+        struct Found: Decodable { let grants: [Grant] }
+        let me = try await identity()
+        if !me.isEmpty, service.owner == me { return .owner }
+        let found: Found = try await call(service, "list_access", Empty())
+        let grant = found.grants.first { $0.identity == me && $0.channel == channel.path && $0.right == right }
+        return grant.flatMap { Standing(rawValue: $0.status) } ?? .none
+    }
+
+    /// Asks the owner for a right. Some services answer at once.
+    public func ask(_ service: Service, _ channel: Channel, _ right: String = "read") async throws -> Standing {
+        struct Ask: Encodable { let channel: String; let right: String }
+        struct Answer: Decodable { let grant: Grant }
+        let answer: Answer = try await call(service, "request_access", Ask(channel: channel.path, right: right))
+        return Standing(rawValue: answer.grant.status) ?? .none
+    }
+
     /// Calls an operation of a service, or of the network if there is none.
-    public func call<In: Encodable & Sendable, Out: Decodable & Sendable>(_ service: Service?, _ name: String, _ input: In) async throws -> Out {
+    public func call<In: Encodable & Sendable, Out: Decodable & Sendable>(_ service: Service?, _ name: String, _ input: In, query: [URLQueryItem] = []) async throws -> Out {
         let base = service?.url ?? entry.absoluteString
         var known = try await describe(base)
         if !known.operations.contains(where: { $0.name == name }) { known = try await describe(base, again: true) }
@@ -55,6 +82,7 @@ public actor Client {
         for attempt in 0..<2 {
             var r = try request(base, op.method, op.path)
             r.setValue("Bearer " + (try await token(address)), forHTTPHeaderField: "Authorization")
+            if !query.isEmpty { r.url?.append(queryItems: query) }
             if op.method == "POST" { r.httpBody = try JSONEncoder().encode(input) }
             do {
                 data = try await send(r)
@@ -91,10 +119,11 @@ public actor Client {
     private func token(_ address: String) async throws -> String {
         if let known = tokens[address], known.until > .now { return known.value }
         struct Ask: Encodable { let audience: String }
-        struct Issued: Decodable { let token: String }
+        struct Issued: Decodable { let token: String; let identity: String? }
         var r = try request(entry.absoluteString, "POST", "/v1/tokens")
         r.httpBody = try JSONEncoder().encode(Ask(audience: address))
         let issued: Issued = try decode(await send(r))
+        recognised = issued.identity ?? recognised
         tokens[address] = (issued.token, .now + 300) // tokens last 10 minutes at most
         return issued.token
     }

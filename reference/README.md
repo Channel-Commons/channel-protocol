@@ -107,6 +107,10 @@ Enter the address of your network once. The app lists the channels that send vid
 
 The app has no key, asks for no password, and stores only the network's address, your last channel and the volume. `build.sh` signs it for this Mac only, unless you set `SIGN_AS`.
 
+If you may not watch a channel yet, you can ask its owner. The picture starts by itself when they agree. The app shows only the controls that you may use.
+
+The parts without an interface are in the `ChannelKit` library, which also builds for iPad. Add `apps/mac` as a local package to make your own app.
+
 ## Where things are
 
 | Directory | Holds |
