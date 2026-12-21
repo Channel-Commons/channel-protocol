@@ -58,11 +58,26 @@ func Tailscale(ctx context.Context, hostname, dir string, log *slog.Logger) (*Si
 	if name != hostname {
 		return nil, errors.Join(fmt.Errorf("the tailnet named this device %s because %s is taken", name, hostname), s.Close())
 	}
+	// Get the certificate now. A new one can take longer than a client's
+	// first connection waits.
+	if err := certify(ctx, s, domains[0]); err != nil {
+		log.Warn("no certificate yet, so the first connections may fail", "error", err)
+	}
 	l, err := s.ListenTLS("tcp", ":443")
 	if err != nil {
 		return nil, errors.Join(err, s.Close())
 	}
 	return &Site{URL: "https://" + domains[0], Address: domains[0], Suffix: suffix, HTTP: s.HTTPClient(), listener: l, close: s.Close}, nil
+}
+
+func certify(ctx context.Context, s *tsnet.Server, domain string) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	c, err := s.LocalClient()
+	if err == nil {
+		_, _, err = c.CertPair(ctx, domain)
+	}
+	return err
 }
 
 // Serve runs until ctx ends.

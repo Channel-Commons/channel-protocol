@@ -43,7 +43,7 @@ go test -race ./...
 1. Set `owner` in `deploy/jarvis.json` to the identity you will register.
 2. On the server, run `docker compose -f deploy/compose.yaml up -d --build`.
 3. Run `docker compose -f deploy/compose.yaml logs` and open the Tailscale login link from each container.
-4. On another device, with your own tailnet name:
+4. When both logs show `serving`, continue on another device with your own tailnet name:
 
 ```sh
 go build -o channel ./cmd/channel
