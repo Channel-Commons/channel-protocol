@@ -37,3 +37,16 @@ jobs:
       - run: go test -race $FLAGS ./...
         env:
           FLAGS: ${{ matrix.flags }}
+  mac:
+    name: Test the Mac player
+    runs-on: macos-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: reference/apps/mac
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift test
+      - run: ./build.sh

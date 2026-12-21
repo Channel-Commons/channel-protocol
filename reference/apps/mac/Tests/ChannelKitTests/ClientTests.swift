@@ -1,0 +1,40 @@
+import XCTest
+
+@testable import ChannelKit
+
+final class ClientTests: XCTestCase {
+    func testAddresses() {
+        for (typed, want) in [("channel.example.ts.net", "https://channel.example.ts.net"), (" https://a.example/ ", "https://a.example"),
+            ("http://127.0.0.1:8700", "http://127.0.0.1:8700")] {
+            XCTAssertEqual(Client.address(typed)?.absoluteString, want)
+        }
+        for bad in ["", "http://a.example", "https://a.example/path", "https://u@a.example", "file:///etc", "https://a.example?x=1"] {
+            XCTAssertNil(Client.address(bad), bad)
+        }
+    }
+
+    func testEventsInPieces() {
+        let stream = Data(": joined\n\nid: 1\ndata: {\"content\":\"é one\"}\n\n: waiting\n\nid: 2\ndata: {\"content\":\"two\"}\n\n".utf8)
+        for step in [1, 5, 1000] {
+            var reader = EventReader(), found: [String] = []
+            for at in stride(from: 0, to: stream.count, by: step) {
+                found += reader.add(stream.subdata(in: at..<min(at + step, stream.count))).compactMap(\.content)
+            }
+            XCTAssertEqual(found, ["é one", "two"])
+        }
+    }
+
+    func testPositionFollowsThePicture() throws {
+        func status(_ mode: String) throws -> PlayerStatus {
+            try JSONDecoder().decode(PlayerStatus.self, from: Data("""
+                {"state":"live","mode":"\(mode)","video":{"video":"a","title":"A","seconds":60},"position":40,"media_time":100}
+                """.utf8))
+        }
+        let playing = try status("playing"), paused = try status("paused")
+        XCTAssertFalse(playing.reached(at: 98))
+        XCTAssertEqual(playing.position(at: 98), 40)
+        XCTAssertEqual(playing.position(at: 105), 45)
+        XCTAssertEqual(playing.position(at: 500), 60)
+        XCTAssertEqual(paused.position(at: 105), 40)
+    }
+}

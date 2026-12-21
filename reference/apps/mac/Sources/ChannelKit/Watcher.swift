@@ -1,0 +1,232 @@
+import Foundation
+import Observation
+
+/// Watches one channel, and controls it where the service allows that.
+@MainActor @Observable
+public final class Watcher {
+    public enum State: Equatable, Sendable {
+        case connecting, live, offline
+        case interrupted(String) // it tries again by itself
+        case refused(Failure)
+    }
+
+    public let service: Service
+    public let channel: Channel
+    public private(set) var state = State.connecting
+    public private(set) var status: PlayerStatus?
+    public private(set) var videos: [Video] = []
+    public private(set) var time: Double?
+    /// Operations of the service that act on this channel.
+    public private(set) var controls: Set<String> = []
+    public private(set) var problem: String?
+    public private(set) var asked = false
+    @ObservationIgnored public let screen = Screen()
+    /// Receives a line for each change and measurement.
+    @ObservationIgnored public var log: ((String) -> Void)?
+
+    @ObservationIgnored private let client: Client
+    @ObservationIgnored private var tasks: [Task<Void, Never>] = []
+    @ObservationIgnored private var receiving: Task<Void, Error>?
+    @ObservationIgnored private var heard = ContinuousClock.now
+    @ObservationIgnored private var awaited: ContinuousClock.Instant?
+
+    public init(_ client: Client, _ service: Service, _ channel: Channel) {
+        (self.client, self.service, self.channel) = (client, service, channel)
+    }
+
+    public func start() {
+        guard tasks.isEmpty else { return }
+        tasks = [Task { await watch() }, Task { await follow() }, Task { await tick() }]
+    }
+
+    public func stop() {
+        tasks.forEach { $0.cancel() }
+        receiving?.cancel()
+        tasks = []
+        screen.reset(clear: true)
+    }
+
+    public func retry() {
+        stop()
+        state = .connecting
+        start()
+    }
+
+    // MARK: The stream
+
+    private struct Place: Encodable, Sendable { let channel: String }
+
+    private func watch() async {
+        var wait = 1.0
+        while !Task.isCancelled {
+            do {
+                let c: Connection = try await client.call(service, "connect", Place(channel: channel.path))
+                guard c.transport == "http-fmp4" else {
+                    throw Failure(code: "invalid_request", message: "This app cannot play \(c.transport)")
+                }
+                if c.state == "offline" { set(.offline) } else if state != .live { set(.connecting) }
+                let bytes = try await client.open(service, c.url)
+                heard = .now
+                let task = Task { try await receive(bytes) }
+                receiving = task
+                try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+                if state == .live { // a channel that goes offline ends its stream, so ask again before calling it lost
+                    wait = 1
+                    screen.reset(clear: false)
+                    try? await Task.sleep(for: .milliseconds(200))
+                    continue
+                }
+                if state != .offline { set(.interrupted("The stream ended")) }
+            } catch is CancellationError {
+                if state == .live { wait = 1 }
+                if Task.isCancelled { return }
+                set(.interrupted("Nothing arrives"))
+            } catch {
+                if Task.isCancelled { return }
+                let f = error as? Failure ?? Failure(code: "unavailable", message: error.localizedDescription)
+                if ["access_denied", "not_found", "invalid_request", "unsupported_revision"].contains(f.code) {
+                    screen.reset(clear: true)
+                    set(.refused(f))
+                    return
+                }
+                if f.code == "unauthenticated" { await client.forget(service) }
+                if state == .live { wait = 1 }
+                set(.interrupted(f.message))
+            }
+            try? await Task.sleep(for: .seconds(wait))
+            wait = min(wait * 2, 15)
+            screen.reset(clear: false)
+        }
+    }
+
+    private func receive(_ bytes: AsyncThrowingStream<Data, Error>) async throws {
+        var reader = FragmentReader()
+        for try await data in bytes {
+            for fragment in try reader.add(data) {
+                heard = .now
+                screen.add(fragment)
+                set(.live)
+            }
+        }
+        try Task.checkCancellation()
+    }
+
+    /// Notices silence, which means offline or a lost connection.
+    private func tick() async {
+        var asking = false, count = 0
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(50))
+            screen.check()
+            count += 1
+            if count % 4 == 0 { time = screen.time }
+            if let since = awaited, let status, status.reached(at: screen.time) {
+                log?(String(format: "picture followed after %.2f s", seconds(since)))
+                awaited = nil
+            }
+            if count % 200 == 0 {
+                log?(String(format: "state %@ time %.1f ahead %.2f stalls %d", "\(state)", screen.time ?? -1, screen.ahead, screen.stalls))
+            }
+            if screen.broken, state == .live { receiving?.cancel() }
+            guard state == .live else { continue }
+            let quiet = seconds(heard)
+            if quiet > 2, status?.state == "offline" {
+                set(.offline)
+            } else if quiet > 10 {
+                receiving?.cancel()
+            } else if quiet > 4, !asking {
+                asking = true
+                let c: Connection? = try? await client.call(service, "connect", Place(channel: channel.path))
+                if c?.state == "offline" { set(.offline) }
+                asking = false
+            }
+        }
+    }
+
+    private func seconds(_ since: ContinuousClock.Instant) -> Double {
+        let d = ContinuousClock.now - since
+        return Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18
+    }
+
+    private func set(_ new: State) {
+        guard state != new else { return }
+        state = new
+        log?("\(new)")
+    }
+
+    // MARK: Control
+
+    /// Keeps the status current. A text channel of the same service may
+    /// announce changes. Without one, it asks now and then.
+    private func follow() async {
+        while !Task.isCancelled {
+            do {
+                let d = try await client.describe(service.url, again: true)
+                controls = Set(d.operations.filter { $0.channel == channel.path }.map(\.name))
+                guard controls.contains("player_status") else { return }
+                note(try await client.call(service, "player_status", Empty()))
+                await list()
+                let texts = d.service.channels.filter { $0.stream == "text" && $0.delivery == "broadcast" }
+                if texts.isEmpty { try await Task.sleep(for: .seconds(3)) }
+                try await withThrowingTaskGroup(of: Void.self) { group in
+                    for text in texts { group.addTask { try await self.listen(text) } }
+                    try await group.waitForAll()
+                }
+            } catch { problem = problem ?? (error as? Failure)?.message }
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+
+    private func listen(_ text: Channel) async throws {
+        let c: Connection = try await client.call(service, "connect", Place(channel: text.path))
+        var reader = EventReader()
+        for try await data in try await client.open(service, c.url) {
+            for item in reader.add(data) {
+                if let content = item.content, let new = try? JSONDecoder().decode(PlayerStatus.self, from: Data(content.utf8)) { note(new) }
+            }
+        }
+    }
+
+    private func note(_ new: PlayerStatus) {
+        guard new != status else { return }
+        if new.mode != status?.mode || new.video != status?.video { log?("\(new.mode) \(new.video?.title ?? "")") }
+        status = new
+        problem = nil
+        if new.state == "live" { awaited = .now }
+    }
+
+    public func list() async {
+        struct Found: Decodable, Sendable { let videos: [Video] }
+        if controls.contains("list_videos"), let found: Found = try? await client.call(service, "list_videos", Empty()) { videos = found.videos }
+    }
+
+    private struct Play: Encodable, Sendable { var video: String?; var position: Double? }
+
+    public func play(_ video: Video? = nil) { command("play", Play(video: video?.video)) }
+    public func pause() { command("pause", Empty()) }
+    public func end() { command("stop", Empty()) }
+    public func seek(_ position: Double) {
+        let last = status?.video?.seconds ?? position
+        command("seek", Play(position: min(max(position, 0), last)))
+    }
+    /// Where the video is on this screen, or will be once the picture follows.
+    public var position: Double { status?.position(at: time) ?? 0 }
+
+    private func command<In: Encodable & Sendable>(_ name: String, _ input: In) {
+        Task {
+            do { note(try await client.call(service, name, input)) }
+            catch { problem = (error as? Failure)?.message ?? error.localizedDescription }
+        }
+    }
+
+    /// Asks the owner to let this person watch.
+    public func ask() {
+        struct Ask: Encodable, Sendable { let channel: String; let right: String }
+        struct Answer: Decodable, Sendable {}
+        Task {
+            do {
+                let _: Answer = try await client.call(service, "request_access", Ask(channel: channel.path, right: "read"))
+                asked = true
+            } catch { problem = (error as? Failure)?.message ?? error.localizedDescription }
+        }
+    }
+}

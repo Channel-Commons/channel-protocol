@@ -92,6 +92,19 @@ Start the sign-in from the app (`/mcp` in Claude Code, `codex mcp login channel`
 
 To try this without Tailscale, run `channel-network -local` with `{"people": [{"id": "ana", "local": true}]}`, which accepts every program on the machine.
 
+## Watch on a Mac
+
+`apps/mac` is a player for macOS 14 or later. It needs Xcode, and a network that recognises the Mac from its connection.
+
+```sh
+apps/mac/build.sh
+open apps/mac/.local/Channel.app
+```
+
+Enter the address of your network once. The app lists the channels that send video or sound and plays them with Apple's decoders. Where a service offers `play`, `pause`, `seek` and `list_videos` on a channel, it shows controls for them. Those act for everyone watching. Volume is yours alone. The picture follows a command after about two seconds.
+
+The app has no key, asks for no password, and stores only the network's address, your last channel and the volume. `build.sh` signs it for this Mac only, unless you set `SIGN_AS`.
+
 ## Where things are
 
 | Directory | Holds |
@@ -103,6 +116,7 @@ To try this without Tailscale, run `channel-network -local` with `{"people": [{"
 | `queue`, `media`, `store` | Queue rules, player, ffmpeg and MP4 fragments, saved state |
 | `client`, `cmd` | Client library and programs |
 | `listen` | Loopback and Tailscale listeners |
+| `apps/mac` | Player for the Mac, in Swift |
 
 ## Limits
 
