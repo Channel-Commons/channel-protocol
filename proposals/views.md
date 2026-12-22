@@ -1,6 +1,6 @@
 ---
 id: views
-status: draft
+status: accepted
 ---
 
 # Views that an AI app shows
@@ -68,11 +68,15 @@ The founding maintainer asked on 2026-12-22 for views through the network, and i
 | One MCP server for each service? | No. The network stays one server |
 | Should an app lose the root's operations that it was never shown? | Yes, over MCP |
 
-He gave no reasons beyond the case made here. He then asked for the remaining rules, which are now in the draft and which the reference follows. None of this accepts the proposal, whose review is pending. Nobody outside the project has reviewed it.
+He gave no reasons beyond the case made here. He then asked for the remaining rules, which are now in the draft and which the reference follows. Nobody outside the project has reviewed it.
 
 The strongest remaining objection is that chosen services can press each other's buttons, and only the app stops a page from calling the tools that no view names. Open question: should a network tell people which services its operator has chosen?
 
 ## Decision
+
+2026-12-22. Neal Riley accepted this proposal, after the draft text and the reference followed it. No reasons beyond the case made above were recorded. No dissent was raised. The objection and the open question above remain.
+
+It makes one exception to [first exchange](first-exchange.md#proposed-change), which says that every service offers each operation through both REST and MCP. That proposal stays accepted otherwise.
 
 ## Follow-up
 
@@ -81,4 +85,4 @@ The strongest remaining objection is that chosen services can press each other's
 - [How to turn views on](../reference/README.md#views-in-ai-apps)
 - [Views](../spec/draft/views.md) and [what an app gets over MCP](../spec/draft/operations.md#what-an-app-gets-over-mcp) in the draft
 - [Worked example](../spec/examples/README.md#show-a-player-in-an-ai-app)
-- If accepted: remove the notes in the draft that say it is not. If not: take these rules out of the draft again
+- Next: check in the ChatGPT desktop app that it refuses a page's call to a tool for the model only
