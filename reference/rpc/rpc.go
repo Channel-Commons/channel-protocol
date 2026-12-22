@@ -86,12 +86,29 @@ func Pass(info protocol.Operation, handle func(context.Context, *Caller, json.Ra
 	return &Op{Info: info, run: handle}
 }
 
+// View is a page that an AI app can show beside a tool's result, as MCP Apps
+// describes. Views are not part of the draft.
+type View struct {
+	URI, Name, Description, HTML string
+	Shows                        []string // tools whose results the page shows
+	Calls                        []string // tools the page may call
+}
+
+const viewType = "text/html;profile=mcp-app"
+
 // Server serves a table of operations.
 type Server struct {
 	// Instructions tell an AI app what the MCP server is for.
 	Instructions string
-	// Tools adds MCP tools for one request, and may leave some unlisted.
-	Tools func(ctx context.Context, h http.Header, all []*Op) []*Op
+	// Tools adds MCP tools and views for one request, and may leave some
+	// tools unlisted or out.
+	Tools func(ctx context.Context, h http.Header, all []*Op) ([]*Op, []*View)
+	// Views are offered to MCP clients when Tools is nil.
+	Views []*View
+	// Guarded keeps every tool that no view asked for to the model, even while
+	// no view is offered. A page that an app still shows must not gain tools
+	// when the service that offered it goes away.
+	Guarded bool
 	// Recognise identifies a caller from the connection.
 	Recognise func(h http.Header) (*Caller, error)
 	// SignIn returns the URL of the document that tells apps where to sign
@@ -166,7 +183,7 @@ func (s *Server) Handler() http.Handler {
 			}
 		}
 	}
-	tools := s.tools(s.Ops)
+	tools := s.tools(s.Ops, s.Views)
 	for pattern, h := range s.Routes {
 		mux.HandleFunc(pattern, h)
 	}
@@ -186,10 +203,19 @@ func (s *Server) Handler() http.Handler {
 	return s.logged(mux)
 }
 
-func (s *Server) tools(ops []*Op) *mcp.Server {
+func (s *Server) tools(ops []*Op, views []*View) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: s.Name, Version: protocol.Revision}, &mcp.ServerOptions{Instructions: s.Instructions})
 	for _, op := range ops {
-		s.add(server, op)
+		s.add(server, op, views)
+	}
+	for _, v := range views {
+		server.AddResource(&mcp.Resource{URI: v.URI, Name: v.Name, Description: v.Description, MIMEType: viewType},
+			func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+				// No origins are declared, so the page can reach nothing but
+				// the app that shows it.
+				return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: v.URI, MIMEType: viewType, Text: v.HTML,
+					Meta: mcp.Meta{"ui": map[string]any{"prefersBorder": true}}}}}, nil
+			})
 	}
 	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, r mcp.Request) (mcp.Result, error) {
@@ -207,15 +233,35 @@ func (s *Server) tools(ops []*Op) *mcp.Server {
 
 // add leaves out an operation whose description the MCP library refuses with a
 // panic. Descriptions of other services' operations are not under our control.
-func (s *Server) add(server *mcp.Server, op *Op) {
+func (s *Server) add(server *mcp.Server, op *Op, views []*View) {
 	defer func() {
 		if why := recover(); why != nil {
 			s.Log.Warn("operation cannot be a tool", "operation", op.Info.Name, "error", why)
 		}
 	}()
-	server.AddTool(tool(op.Info), func(ctx context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	t := tool(op.Info)
+	if s.Guarded || len(views) > 0 {
+		forViews(t, views)
+	}
+	server.AddTool(t, func(ctx context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		return s.tool(ctx, r, op)
 	})
+}
+
+// forViews says which page shows a tool's result, and keeps every tool that no
+// page asked for to the model. Apps refuse a page's call to such a tool.
+func forViews(t *mcp.Tool, views []*View) {
+	ui := map[string]any{"visibility": []string{"model"}}
+	for _, v := range views {
+		if slices.Contains(v.Calls, t.Name) {
+			ui["visibility"] = []string{"model", "app"}
+		}
+		if slices.Contains(v.Shows, t.Name) {
+			ui["resourceUri"] = v.URI
+			t.Description += ". An app that shows views adds " + v.Description
+		}
+	}
+	t.Meta = mcp.Meta{"ui": ui}
 }
 
 // signIn tells an app that has no valid token where to get one. Clients that

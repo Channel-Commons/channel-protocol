@@ -33,6 +33,7 @@ type world struct {
 	through bool          // use a service's own operations through the network
 	device  *atomic.Value // whose device connects, if the network recognises any
 	apps    []string
+	views   []string // services whose views the network offers
 	people  []protocol.Identity
 	closed  bool
 	root    *swap
@@ -83,7 +84,7 @@ func each(t *testing.T, name string, run func(w *world)) {
 
 func (w *world) startRoot() {
 	n, err := network.New(network.Config{Name: testNetwork, URL: w.rootURL, Dir: w.dir, StaleAfter: w.stale, TokenLife: w.life,
-		AllowURL: !w.assign, HTTP: &http.Client{}, Log: quiet(), Apps: w.apps, RenewAgain: 500 * time.Millisecond, Identify: w.identify(), People: w.people, Closed: w.closed})
+		AllowURL: !w.assign, HTTP: &http.Client{}, Log: quiet(), Apps: w.apps, RenewAgain: 500 * time.Millisecond, Identify: w.identify(), People: w.people, Closed: w.closed, Views: w.views})
 	if err != nil {
 		w.t.Fatal(err)
 	}

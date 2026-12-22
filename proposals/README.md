@@ -10,6 +10,7 @@
 - [Live and offline channels](channel-state.md)
 - [Operations that a service adds](service-operations.md)
 - [Where a channel starts when it wakes](on-wake.md)
+- [Views that an AI app shows](views.md)
 
 Add a Markdown link here for each new proposal. Use its title and a link relative to this directory. Keep closed records visible. Each file owns its status and decision, so the index need not repeat either.
 

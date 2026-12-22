@@ -20,6 +20,9 @@ type config struct {
 	People []person `json:"people"`
 	Apps   []string `json:"apps,omitempty"` // client identifiers of apps that may ask to sign in
 	Keys   bool     `json:"keys,omitempty"` // whether anyone else may register an identity with a key
+	// Views lists the services whose views AI apps are offered. A view's page
+	// can have an app call that service's tools, with the person's rights.
+	Views []string `json:"views,omitempty"`
 }
 
 type person struct {
@@ -64,7 +67,7 @@ func recognise(cfg *network.Config, path string, who whoFunc, tailscale bool) er
 	if locals > 1 {
 		return errors.New("only one person can be local")
 	}
-	cfg.Apps = c.Apps
+	cfg.Apps, cfg.Views = c.Apps, c.Views
 	cfg.Identify = func(ctx context.Context, remote string) (string, error) {
 		peer, err := who(ctx, remote)
 		if err != nil {

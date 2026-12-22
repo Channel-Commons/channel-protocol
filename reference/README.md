@@ -60,6 +60,31 @@ By default, everyone needs a key. With `-config`, the network also recognises pe
 
 To try this without Tailscale, run `channel-network -local` with `{"people": [{"id": "ana", "local": true}]}`, which accepts every program on the machine.
 
+## Views in AI apps
+
+Some AI apps can show a page beside a tool's result, as [MCP Apps](https://github.com/modelcontextprotocol/ext-apps/blob/28501ce9f6db6f3adf170915ebdbb2dac6915da3/specification/draft/apps.mdx) describes. This tries a [draft proposal](../proposals/views.md). It is not part of the draft specification.
+
+A service with a player has one view, with its state, play, pause, seek, stop and the list of videos. A network offers views only for the services you name, in the file you give `-config`:
+
+```json
+"views": ["cinema"]
+```
+
+Then restart the network and start a new session in the app. The page appears when the app calls `cinema__player_status`.
+
+| App | Shows the view |
+| --- | --- |
+| OpenCode desktop | Behind a switch: Settings, Experimental, MCP Apps, or `"experimental": {"mcp_apps": true}` in its configuration. OpenCode's web and terminal interfaces never do |
+| Codex in the ChatGPT desktop app | It asks for views. Not yet seen showing this one |
+| Claude desktop | Only through a local bridge program. None has been tried |
+| Claude Code and Codex in a terminal | No |
+
+[The trial](../docs/integrations/2026-12-22-player-view-in-ai-apps.md) says what was and was not seen.
+
+**Name only services that you trust to press each other's buttons.** A page can call, with your rights, every tool that any offered view declares, if the app keeps it to those. While `views` is set, apps also cannot call the root's operations that they are not shown, such as `issue_token`.
+
+To give a service of your own a view, add it to `Views` in `service.Config`: a page of at most 256 KiB, the operations it may call and those whose result it shows. The page speaks to the app with `postMessage` and reaches nothing else. Take the tool prefix from `<meta name="channel-tool-prefix" content="">`, which a network fills in. `service/player.html` is an example.
+
 ## Watch on a Mac
 
 `apps/mac` is a player for macOS 14 or later. It needs Xcode, and a network that recognises the Mac from its connection.
