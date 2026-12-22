@@ -11,7 +11,7 @@
   :root[data-theme="dark"] { color-scheme: dark; }
   * { box-sizing: border-box; }
   body { margin: 0; padding: 12px; background: transparent; color: var(--color-text-primary, CanvasText); font: 14px/1.4 var(--font-sans, system-ui, sans-serif); }
-  video { display: block; width: 100%; max-width: 560px; margin: 0 0 8px; aspect-ratio: 16 / 9; background: #000; border-radius: 6px; }
+  canvas { display: block; width: 100%; max-width: 560px; height: auto; margin: 0 0 8px; background: #000; border-radius: 6px; }
   [hidden] { display: none !important; }
   header { display: flex; gap: 8px; align-items: baseline; }
   h1 { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
@@ -28,7 +28,7 @@
 </style>
 </head>
 <body>
-<video id="film" muted playsinline hidden></video>
+<canvas id="film" hidden></canvas>
 <header><span id="mode">…</span><h1 id="title">Player</h1></header>
 <div class="time">
   <span id="at">0:00</span>
@@ -55,11 +55,17 @@ let nextID = 1, status = null, heard = 0, used = Date.now();
 let busy = 0, ticks = 0, stalled = false, dragging = false, ended = false;
 
 // The picture arrives in parts of about a second, each asked for like any other
-// tool. The page has no connection of its own. An app may not let a page play
-// video. The controls work without it.
+// tool. The page has no connection of its own. It decodes the parts and draws
+// them itself, because an app may not let a page load video. The controls work
+// without a picture.
 const film = $('film');
 let following = false, visible = true, blocked = '', timeline = '', last = 0;
-let source = null, buffer = null, parts = [];
+let tracks = null;            // what the start says about the picture and the sound
+let eyes = null, ears = null; // their decoders
+let pictures = [], sounds = [], frames = []; // to decode, to decode, to draw
+let end = 0;                  // when the newest picture ends, in microseconds
+let offset = null;            // from the clock to the time in the film, null while it waits
+let voice = null, out = null; // sound, if the person wants it
 
 const send = message => parent.postMessage({jsonrpc: '2.0', ...message}, '*');
 
@@ -151,7 +157,7 @@ async function follow() {
   for (let failed = 0; watching();) {
     try {
       const got = await ask('next_part', timeline ? {timeline, last} : {});
-      if (watching() && got.parts) take(got);
+      if (watching() && got.parts) await take(got);
       show(got.status);
       failed = got.parts ? 0 : failed + 1;
       if (!got.parts) await new Promise(done => setTimeout(done, 1000));
@@ -163,56 +169,186 @@ async function follow() {
   following = false;
 }
 
-function take(got) {
+async function take(got) {
   timeline = got.timeline;
   last = got.last;
-  const bytes = got.parts.map(raw);
-  if (got.start) begin(raw(got.start), bytes); else parts.push(...bytes);
-  feed();
+  if (got.start) await begin(view(got.start));
+  for (const part of got.parts) if (tracks) read(view(part));
 }
 
-const raw = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+const view = text => new DataView(Uint8Array.from(atob(text), c => c.charCodeAt(0)).buffer);
+const bytes = (b, at, to) => new Uint8Array(b.buffer, at, to - at);
 
-function begin(start, first) {
-  // The profile and level follow the name of the box that describes the picture.
-  const at = start.findIndex((b, i) => b === 97 && start[i + 1] === 118 && start[i + 2] === 99 && start[i + 3] === 67); // avcC
-  const codec = [...start.subarray(at + 5, at + 8)].map(b => b.toString(16).padStart(2, '0')).join('');
-  const type = 'video/mp4; codecs="avc1.' + codec + ', mp4a.40.2"';
-  if (!window.MediaSource?.isTypeSupported(type)) return block('this app cannot play the format');
-  const mine = source = new MediaSource();
-  buffer = null;
-  parts = [start, ...first];
-  film.src = URL.createObjectURL(mine);
-  film.hidden = $('sound').hidden = false;
-  mine.onsourceopen = () => {
-    if (source !== mine) return;
-    URL.revokeObjectURL(film.src);
-    buffer = mine.addSourceBuffer(type);
-    buffer.onupdateend = feed;
-    feed();
-  };
-}
-
-function feed() {
-  if (!buffer || buffer.updating || source.readyState !== 'open') return;
-  const have = film.buffered;
-  if (have.length) {
-    const from = have.start(0), to = have.end(have.length - 1);
-    // Begin a little behind the newest picture, and go there again after a gap.
-    if (film.currentTime < from || to - film.currentTime > 6) film.currentTime = Math.max(from, to - 2);
-    if (film.paused && to - film.currentTime > 1.9) film.play().catch(e => { if (e.name === 'NotAllowedError') say('Press Sound on to see the picture.'); });
-    if (film.currentTime - from > 30) return buffer.remove(from, film.currentTime - 10);
+// boxes lists what is between two places in an MP4.
+function boxes(b, at = 0, to = b.byteLength) {
+  const found = [];
+  for (let size; at + 8 <= to && (size = b.getUint32(at)) >= 8; at += size) {
+    found.push({name: String.fromCharCode(...bytes(b, at + 4, at + 8)), from: at, at: at + 8, to: at + size});
   }
-  if (parts.length) buffer.appendBuffer(parts.shift());
+  return found;
+}
+
+const inside = (b, box, path) => path.split('/').reduce((in_, name) => boxes(b, in_.at, in_.to).find(x => x.name === name), box);
+
+// describe reads the start of the film.
+function describe(b) {
+  const found = {}, top = boxes(b).find(x => x.name === 'moov');
+  for (const trak of boxes(b, top.at, top.to).filter(x => x.name === 'trak')) {
+    const long = box => b.getUint8(box.at) ? 20 : 12; // where the fields after two dates are
+    const head = inside(b, trak, 'tkhd'), times = inside(b, trak, 'mdia/mdhd'), kinds = inside(b, trak, 'mdia/minf/stbl/stsd');
+    const track = {id: b.getUint32(head.at + long(head)), scale: b.getUint32(times.at + long(times))};
+    const kind = boxes(b, kinds.at + 8, kinds.to)[0];
+    if (kind.name === 'avc1') {
+      const setup = boxes(b, kind.at + 78, kind.to).find(x => x.name === 'avcC');
+      const codec = 'avc1.' + [...bytes(b, setup.at + 1, setup.at + 4)].map(n => n.toString(16).padStart(2, '0')).join('');
+      track.config = {codec, codedWidth: b.getUint16(kind.at + 24), codedHeight: b.getUint16(kind.at + 26), description: bytes(b, setup.at, setup.to)};
+      found.picture = track;
+    } else if (kind.name === 'mp4a') {
+      const setup = boxes(b, kind.at + 28, kind.to).find(x => x.name === 'esds');
+      let at = setup.at + 4, size;
+      const enter = skip => { at++; size = 0; let n; do { n = b.getUint8(at++); size = size * 128 + (n & 127); } while (n & 128); at += skip; };
+      enter(3); enter(13); enter(0); // three descriptions, one in the other
+      track.config = {codec: 'mp4a.40.2', numberOfChannels: b.getUint16(kind.at + 16), sampleRate: b.getUint16(kind.at + 24), description: bytes(b, at, at + size)};
+      found.sound = track;
+    }
+  }
+  return found;
+}
+
+async function begin(b) {
+  quiet();
+  const found = describe(b), mine = tracks = found;
+  if (!window.VideoDecoder) return block('this app gives a page no video decoder');
+  const can = async (kind, track) => track && window[kind] && (await window[kind].isConfigSupported(track.config).catch(() => ({}))).supported;
+  const see = await can('VideoDecoder', found.picture), hear = await can('AudioDecoder', found.sound);
+  if (tracks !== mine) return; // stopped meanwhile
+  if (!see) return block('this app cannot decode the video');
+  eyes = new VideoDecoder({output: frame => { if (tracks === mine) frames.push(frame); else frame.close(); }, error: e => block(e.message)});
+  eyes.configure(found.picture.config);
+  if (hear) {
+    ears = new AudioDecoder({output: data => { if (tracks === mine) sing(data); data.close(); }, error: () => { ears = null; $('sound').hidden = true; }});
+    ears.configure(found.sound.config);
+  }
+  film.width = found.picture.config.codedWidth;
+  film.height = found.picture.config.codedHeight;
+  film.hidden = false;
+  $('sound').hidden = !hear;
+  requestAnimationFrame(function draw() {
+    if (tracks !== mine) return;
+    requestAnimationFrame(draw);
+    paint();
+  });
+}
+
+// read takes the pictures and pieces of sound out of a part.
+function read(b) {
+  for (const moof of boxes(b).filter(x => x.name === 'moof')) {
+    for (const traf of boxes(b, moof.at, moof.to).filter(x => x.name === 'traf')) {
+      const head = inside(b, traf, 'tfhd'), usual = {};
+      const track = Object.values(tracks).find(t => t.id === b.getUint32(head.at + 4));
+      if (!track) continue;
+      let at = head.at + 8;
+      const flags = b.getUint32(head.at) & 0xffffff, next = () => (at += 4, b.getUint32(at - 4));
+      if (flags & 1) at += 8;
+      if (flags & 2) at += 4;
+      if (flags & 8) usual.duration = next();
+      if (flags & 16) usual.size = next();
+      if (flags & 32) usual.flags = next();
+      const base = inside(b, traf, 'tfdt');
+      let time = b.getUint8(base.at) ? Number(b.getBigUint64(base.at + 4)) : b.getUint32(base.at + 4);
+      for (const run of boxes(b, traf.at, traf.to).filter(x => x.name === 'trun')) {
+        at = run.at;
+        const has = next() & 0xffffff, count = next();
+        let data = moof.from + (has & 1 ? next() : 0);
+        const first = has & 4 ? next() : undefined;
+        for (let i = 0; i < count; i++) {
+          const duration = has & 0x100 ? next() : usual.duration, size = has & 0x200 ? next() : usual.size;
+          const marks = has & 0x400 ? next() : i === 0 && first !== undefined ? first : usual.flags;
+          const late = has & 0x800 ? next() | 0 : 0;
+          const micro = t => Math.round(t / track.scale * 1e6);
+          const sample = {type: marks & 0x10000 ? 'delta' : 'key', timestamp: micro(time + late), duration: micro(duration), data: bytes(b, data, data + size)};
+          if (track === tracks.picture) {
+            pictures.push(sample);
+            end = sample.timestamp + sample.duration;
+          } else {
+            sounds.push(sample);
+          }
+          data += size;
+          time += duration;
+        }
+      }
+    }
+  }
+}
+
+// The sound keeps the time while it is on.
+const tick = () => voice ? voice.currentTime * 1e6 : performance.now() * 1e3;
+
+function paint() {
+  const cushion = 1.9e6;
+  if (offset !== null && end - tick() - offset > 6e6) { // too far behind, such as after a sleep: go near the newest picture
+    offset = null;
+    frames.splice(0).forEach(frame => frame.close());
+    const from = pictures.findLastIndex(p => p.type === 'key' && end - p.timestamp >= cushion);
+    if (from > 0) pictures.splice(0, from);
+  }
+  if (offset !== null && pictures[0]?.timestamp < tick() + offset - 5e5) { // drawn too seldom, such as behind another window: skip
+    const from = pictures.findLastIndex(p => p.type === 'key' && p.timestamp <= tick() + offset);
+    if (from > 0) pictures.splice(0, from);
+  }
+  while (!eyes.begun && pictures[0]?.type === 'delta') pictures.shift(); // a decoder begins with a whole picture
+  while (pictures.length && frames.length + eyes.decodeQueueSize < 8) {
+    eyes.begun = true;
+    eyes.decode(new EncodedVideoChunk(pictures.shift()));
+  }
+  if (offset === null) {
+    if (!frames.length || end - frames[0].timestamp < cushion) return;
+    offset = frames[0].timestamp - tick();
+  }
+  const now = tick() + offset;
+  let frame;
+  while (frames.length && frames[0].timestamp <= now) {
+    frame?.close();
+    frame = frames.shift();
+  }
+  if (frame) {
+    film.getContext('2d').drawImage(frame, 0, 0, film.width, film.height);
+    frame.close();
+  }
+  while (sounds.length && sounds[0].timestamp < now + 1.5e6) {
+    const sound = sounds.shift();
+    if (voice && ears && sound.timestamp > now) ears.decode(new EncodedAudioChunk(sound));
+  }
+  if (now > end) offset = null; // nothing left: wait until there is enough again
+}
+
+// sing plays a piece of sound at its time.
+function sing(data) {
+  if (!voice || offset === null) return;
+  const at = (data.timestamp - offset) / 1e6;
+  if (at < voice.currentTime) return;
+  const piece = voice.createBuffer(data.numberOfChannels, data.numberOfFrames, data.sampleRate);
+  for (let i = 0; i < data.numberOfChannels; i++) data.copyTo(piece.getChannelData(i), {planeIndex: i, format: 'f32-planar'});
+  const player = voice.createBufferSource();
+  player.buffer = piece;
+  player.connect(out);
+  player.start(at);
+}
+
+// quiet forgets the film, and what was about to be seen and heard.
+function quiet() {
+  for (const decoder of [eyes, ears]) if (decoder && decoder.state !== 'closed') decoder.close();
+  frames.forEach(frame => frame.close());
+  tracks = eyes = ears = offset = null;
+  pictures = []; sounds = []; frames = [];
+  out?.disconnect();
+  if (voice) (out = voice.createGain()).connect(voice.destination);
 }
 
 function dark() {
-  source = buffer = null;
-  parts = [];
+  quiet();
   timeline = '';
   last = 0;
-  film.removeAttribute('src');
-  film.load();
   film.hidden = $('sound').hidden = true;
 }
 
@@ -222,10 +358,6 @@ function block(why) {
   dark();
   say();
 }
-
-film.onwaiting = () => film.pause(); // feed goes on once there is enough again
-film.onerror = () => { if (film.getAttribute('src')) block(film.error?.message || 'the video failed'); };
-addEventListener('securitypolicyviolation', e => block('this app does not let a page play video (' + e.effectiveDirective + ')'));
 
 // move advances the position between answers.
 function move() {
@@ -258,10 +390,19 @@ function dress(context) {
 $('toggle').onclick = () => act(status.mode === 'playing' ? 'pause' : 'play');
 $('stop').onclick = () => act('stop');
 $('again').onclick = () => { used = Date.now(); refresh(); };
-$('sound').onclick = () => {
+$('sound').onclick = async () => {
   used = Date.now();
-  film.muted = !film.muted;
-  $('sound').textContent = film.muted ? 'Sound on' : 'Sound off';
+  let next = null;
+  if (!voice) {
+    next = new AudioContext({sampleRate: tracks.sound.config.sampleRate});
+    await next.resume();
+    (out = next.createGain()).connect(next.destination);
+  }
+  const now = tick();
+  voice?.close();
+  voice = next;
+  if (offset !== null) offset += now - tick(); // the picture goes on from the same place
+  $('sound').textContent = voice ? 'Sound off' : 'Sound on';
 };
 new IntersectionObserver(seen => { visible = seen.at(-1).isIntersecting; follow(); }).observe($('toggle'));
 document.addEventListener('visibilitychange', follow);
