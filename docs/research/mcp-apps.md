@@ -1,6 +1,6 @@
 # MCP Apps: views, media and access for a channel network
 
-Reviewed 2026-12-22, and updated the same day after a first view was built. The rules come from the [MCP Apps draft specification](https://github.com/modelcontextprotocol/ext-apps/blob/28501ce9f6db6f3adf170915ebdbb2dac6915da3/specification/draft/apps.mdx) at that commit (SDK 2.2.0). The recommendations are research and nothing here is accepted. A [draft proposal](../../proposals/views.md) and [its first trial](../integrations/2026-12-22-player-view-in-ai-apps.md) cover what was built.
+Reviewed 2026-12-22, and updated the same day after a first view was built. The rules come from the [MCP Apps draft specification](https://github.com/modelcontextprotocol/ext-apps/blob/28501ce9f6db6f3adf170915ebdbb2dac6915da3/specification/draft/apps.mdx) at that commit (SDK 2.2.0). The recommendations are research and nothing here is accepted. A [draft proposal](../../proposals/views.md) and trials of [the controls](../integrations/2026-12-22-player-view-in-ai-apps.md) and of [video in the page](../integrations/2026-12-22-video-in-an-ai-app.md) cover what was built.
 
 ## Short answers
 
@@ -9,8 +9,8 @@ Reviewed 2026-12-22, and updated the same day after a first view was built. The 
 | Can the network pass on a service's view as it passes on operations? | Yes. It is a small addition, but it needs a trust rule first |
 | Can a view make authenticated requests? | Yes, through the app's own connection, with nothing new to build. A direct REST call needs a new kind of credential |
 | Can a view play recorded snippets? | Yes, in any app that shows views. Video clips are large |
-| Can a view play a live channel? | A browser can. Whether an app lets a view reach a private network is the problem |
-| Which apps would show it today? | No terminal form of Claude Code, Codex or OpenCode. Of the first documented clients: OpenCode desktop behind a switch, and probably Codex in the ChatGPT desktop app |
+| Can a view play a live channel? | Yes, in the ChatGPT desktop app, with the video passed through the app and decoded by the page. The draft does not let a network root carry it. Whether an app lets a view reach a service directly is untested |
+| Which apps would show it today? | No terminal form of Claude Code, Codex or OpenCode. Of the first documented clients: Codex in the ChatGPT desktop app, and OpenCode desktop behind a switch |
 
 ## What MCP Apps adds to MCP
 
@@ -30,7 +30,7 @@ A tailnet server can only be used by an app that connects from the person's own 
 | Codex, terminal | No | Yes | Measured below |
 | OpenCode, terminal and web | No | Yes | Measured below. Its web interface checks that it is the desktop app |
 | OpenCode desktop 2.5.1 | With `experimental.mcp_apps` | Yes | Read in the app, and its view code tried in the [trial](../integrations/2026-12-22-player-view-in-ai-apps.md). The desktop app itself was not driven |
-| Codex in the ChatGPT desktop app | Yes | Yes | [OpenAI documentation](https://developers.openai.com/plugins/build/chatgpt-ui). Its app server passed the trial. Drawing not seen |
+| Codex in the ChatGPT desktop app | Yes | Yes | [OpenAI documentation](https://developers.openai.com/plugins/build/chatgpt-ui). [Seen](../integrations/2026-12-22-video-in-an-ai-app.md) with version 26.1215 |
 | Claude desktop, Code tab, server added with `claude mcp add` | Yes, but the view's tool calls fail | Yes | [claude-code#106708](https://github.com/anthropics/claude-code/issues/106708), open |
 | Claude desktop, local server in its own configuration | Yes, with reports of breakage | Only through a local bridge program. None has been tried | [#115208](https://github.com/anthropics/claude-code/issues/115208), [#108122](https://github.com/anthropics/claude-code/issues/108122). Its own MCP client announces views |
 | claude.ai and Claude on phones | Yes | No | [Claude documentation](https://claude.com/docs/connectors/building/mcp-apps/getting-started) |
@@ -79,11 +79,20 @@ The view asks for a clip, the network passes it on, and the view plays it from a
 
 The service serves its own player page, and the view or the model gives the person the link. This works from terminal apps too. It is outside the sandbox, and Chromium does not apply its private network rule to a page the person opens. It needs a credential in the link.
 
-### Live in the view
+### Live, through the app
+
+The view asks for the next second of the channel again and again, as it asks for any tool. [Tried in the ChatGPT desktop app](../integrations/2026-12-22-video-in-an-ai-app.md): it worked, about two seconds behind.
+
+- That app refuses `blob:` media, so a `<video>` element shows nothing. The view decoded the video itself with WebCodecs and drew it on a canvas, which loads nothing.
+- It cost about 150 KB a second for 1280 by 720, a third more than the video itself, because results are text.
+- Mark the operation `"visibility": ["app"]`. ChatGPT then kept it, and the video, from the model.
+- The video passes through the network root. The draft [does not allow that](../../spec/draft/operations.md#network-root).
+
+### Live, straight from the service
 
 This needs all of the following.
 
-- `blob:` allowed for media, if the view feeds the player itself. The specification's default does not allow it. [Claude was observed](https://github.com/steel-dev/steel-mcp-server/blob/main/NOTES.md) to allow it.
+- `blob:` allowed for media, or a view that decodes the video itself. The specification's default does not allow `blob:`, and the ChatGPT desktop app refuses it. [Claude was observed](https://github.com/steel-dev/steel-mcp-server/blob/main/NOTES.md) to allow it.
 - Cross-origin permission on the service. The reference services give none today.
 - A credential, as below.
 - An app that lets the view reach the service. Anthropic [has declined](https://github.com/anthropics/claude-ai-mcp/issues/25) to let claude.ai views reach local networks. Browsers [count tailnet addresses as local](https://wicg.github.io/local-network-access/) and ask before a public page may use them. A service on the public internet does not have this problem. Desktop apps were not tested.
@@ -120,13 +129,13 @@ On a Mac, 2026-12-22.
 | Live, straight to the service | Failed: no cross-origin headers |
 | Plain `<video src>` with access in the address | Played |
 
-Not tested: Safari and phones, sound that starts unmuted, and any real view host.
+Not tested here: Safari and phones, sound that starts unmuted, and any real view host. A real one was [tried later](../integrations/2026-12-22-video-in-an-ai-app.md).
 
 ## Suggested order
 
 1. Done: a status and control view for one listed service, with the trust rules above.
-2. See it in the shipped apps: OpenCode desktop with the switch on, and the ChatGPT desktop app. Then a bridge for Claude desktop.
-3. Decide the proposal. The draft puts web interfaces and storage [out of scope](../../spec/draft/README.md#scope), and says the root [carries no channel content](../../spec/draft/operations.md#network-root). Snippets would break the second.
+2. See it in the shipped apps. Done for the ChatGPT desktop app. Next OpenCode desktop with the switch on, then a bridge for Claude desktop.
+3. Decide the proposal. The draft puts web interfaces and storage [out of scope](../../spec/draft/README.md#scope), and says the root [carries no channel content](../../spec/draft/operations.md#network-root). Snippets, and live video through the app, would break the second.
 4. Still pictures and sound snippets.
 5. A player page and the narrow credential.
 6. Live play in the view, for apps and addresses that allow it.
