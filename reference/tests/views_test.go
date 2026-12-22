@@ -182,27 +182,6 @@ func TestViews(t *testing.T) {
 		same(w, "views", len(w.ask(w.rootURL, token, "resources/list", nil).Result.Resources), 0)
 	})
 
-	each(t, "with views on, an app is refused what it is not shown", func(w *world) {
-		if !w.mcp {
-			return
-		}
-		w.views = []string{"theater"}
-		w.known()
-		app := w.redeem(w.code1(w.rootURL+"/mcp"), nil).Access
-		params := map[string]any{"name": "issue_token", "arguments": map[string]any{"audience": testNetwork}}
-		if a := w.ask(w.rootURL, app, "tools/call", params); a.Error == nil || !strings.Contains(a.Error.Message, "issue_token") {
-			w.t.Errorf("an app called issue_token: %+v", a.Error)
-		}
-		// REST is as it was. A page cannot reach it.
-		rest := w.send("POST", w.rootURL+"/v1/tokens", map[string]string{"Authorization": "Bearer " + app,
-			"Content-Type": "application/json"}, `{"audience":"`+testNetwork+`"}`)
-		same(w, "REST", rest.status, http.StatusOK)
-		// Someone who is not an app keeps every tool.
-		if a := w.ask(w.rootURL, w.token(testNetwork), "tools/call", params); a.Error != nil {
-			w.t.Error(a.Error.Message)
-		}
-	})
-
 	t.Run("a view that could not be shown is refused", func(t *testing.T) {
 		for what, view := range map[string]service.View{
 			"unknown operation": {Name: "board", HTML: "x", Operations: []string{"missing"}},

@@ -4,7 +4,7 @@ Unreleased draft. See the [draft index](README.md) for status and conventions.
 
 ## Two interfaces
 
-Every service, including the network root, MUST offer each operation of its role through REST and MCP. The two MUST accept the same input and give the same result or error code.
+Every service, including the network root, MUST offer each operation of its role through REST and MCP, except [what the root keeps from apps](#what-an-app-gets-over-mcp). The two MUST accept the same input and give the same result or error code.
 
 - **REST.** JSON over HTTPS. `GET` operations take input from the query string, and others from a JSON body. A name in braces is taken from the path.
 - **MCP.** Streamable HTTP at `/mcp`. The two sides agree on an MCP version as MCP describes. Each operation is a tool with the same name. The result is the tool's structured content.
@@ -49,6 +49,12 @@ A forwarded request MUST have the outcome of the same request sent directly, apa
 The root MAY carry the content of a service's channels in the requests and answers that it forwards. The service decides who gets it, as for a direct request. The root MAY limit the size of an answer that it passes on, and MUST answer `unavailable` for a larger one. A client that can reach the service SHOULD open media there, with `connect`. [What a network can see](identity-and-access.md#what-a-network-can-see) applies whether or not the root carries content.
 
 A listing gives no access. The root MUST list every registered service and channel to every identity unless the network documents a narrower rule.
+
+### What an app gets over MCP
+
+When a request to the root's MCP endpoint carries a token with [`app`](identity-and-access.md#keys), the root MUST NOT list `write_item`, `inspect_queue`, `pull_item`, `ack_item`, `issue_token`, `list_apps` or `remove_app`. It MUST answer a call to one of them as it answers a call to a tool that does not exist. REST still offers them, with the [refusals for apps](identity-and-access.md#apps).
+
+An app can show a page that comes from a service, and that page can ask the app to call any tool by name. A token that reached such a page could be passed on and used elsewhere until it expires.
 
 ## A service's own operations
 

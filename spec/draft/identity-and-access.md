@@ -48,7 +48,7 @@ The people who run a network control it. It signs every token, so they can act a
 
 An app acts for an identity after the person has allowed it. On a network that offers `oauth`, the root is the authorization server, and each service and the root is a resource. A service MUST publish protected resource metadata that names the root. At the MCP endpoint on such a network, a request that carries neither a valid token nor `Channel-Revision` gets HTTP `401` with a link to that metadata, so that an app that does not know this draft can find where to sign in. The access token is a `channel-token` whose `aud` is the address of the requested resource, with the app's name in `app`.
 
-A service MUST refuse `decide_access` with `access_denied` when the token has `app`. The root MUST refuse registration messages and changes to apps in the same way. Otherwise an app has the rights of the identity. When the root forwards a request, it MUST issue a new token that keeps `app`, and MUST NOT pass on the one it received.
+A service MUST refuse `decide_access` with `access_denied` when the token has `app`. The root MUST refuse registration messages and changes to apps in the same way, and [offers an app fewer operations over MCP](operations.md#what-an-app-gets-over-mcp). Otherwise an app has the rights of the identity. When the root forwards a request, it MUST issue a new token that keeps `app`, and MUST NOT pass on the one it received.
 
 An identity MUST be able to list its apps and remove them. After removal, the network MUST NOT renew that app's tokens, and the root SHOULD refuse those it has issued, even if the person still allows the same app elsewhere. A service accepts one until it expires.
 

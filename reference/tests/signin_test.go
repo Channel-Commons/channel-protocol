@@ -135,6 +135,14 @@ func (w *world) via(base, token, op string, in, out any) error {
 	return w.stranger().Via.Call(w.ctx, base, token, op, in, out, nil)
 }
 
+// rest calls the root over REST, which has what an app does not get over MCP.
+func (w *world) rest(token, op string, in, out any) error {
+	if out == nil {
+		out = &map[string]any{}
+	}
+	return client.New(w.rootURL, protocol.NewKey(), &http.Client{}, false).Via.Call(w.ctx, w.rootURL, token, op, in, out, nil)
+}
+
 func TestIdentification(t *testing.T) {
 	each(t, "SGN-1 SGN-2 SGN-3", func(w *world) {
 		w.known()
@@ -183,12 +191,12 @@ func TestIdentification(t *testing.T) {
 		w.code("the app uses a service through the network", w.via(w.rootURL, got.Access, "call_service",
 			protocol.CallRequest{Service: "theater", Operation: "player_status"}, &now), "")
 		same(w, "state", now["state"], any("offline"))
-		w.code("registration", w.via(w.rootURL, got.Access, "write_item", protocol.WriteRequest{Channel: "/", ID: "m", Content: "{}"}, nil), protocol.AccessDenied)
-		w.code("apps", w.via(w.rootURL, got.Access, "list_apps", nil, nil), protocol.AccessDenied)
+		w.code("registration", w.rest(got.Access, "write_item", protocol.WriteRequest{Channel: "/", ID: "m", Content: "{}"}, nil), protocol.AccessDenied)
+		w.code("apps", w.rest(got.Access, "list_apps", nil, nil), protocol.AccessDenied)
 		w.code("the root's token at a service", w.via(s.URL, got.Access, "list_access", nil, nil), protocol.Unauthenticated)
 
 		var minted protocol.TokenResult
-		w.code("a token for the service", w.via(w.rootURL, got.Access, "issue_token", protocol.TokenRequest{Audience: s.Address}, &minted), "")
+		w.code("a token for the service", w.rest(got.Access, "issue_token", protocol.TokenRequest{Audience: s.Address}, &minted), "")
 		direct := w.redeem(w.code1(s.URL+"/mcp"), nil)
 		for what, token := range map[string]string{"minted": minted.Token, "signed in": direct.Access} {
 			w.code(what+" list", w.via(s.URL, token, "list_access", nil, nil), "")
@@ -279,6 +287,59 @@ func TestIdentification(t *testing.T) {
 	})
 }
 
+// A page that an app shows can ask for a tool that is not listed, so the root
+// must not know these at all.
+func TestAppsOverMCP(t *testing.T) {
+	calls := map[string]any{
+		"write_item":    protocol.WriteRequest{Channel: "/", ID: "m", Content: "{}"},
+		"inspect_queue": protocol.InspectRequest{Channel: "/"},
+		"pull_item":     protocol.PullRequest{Channel: "/"},
+		"ack_item":      protocol.AckRequest{Channel: "/", Lease: "x"},
+		"issue_token":   protocol.TokenRequest{Audience: testNetwork},
+		"list_apps":     protocol.Empty{},
+		"remove_app":    protocol.AppRequest{App: "x"},
+	}
+	for what, views := range map[string][]string{"without views": nil, "with views": {"theater"}} {
+		each(t, "SGN-10 "+what, func(w *world) {
+			if !w.mcp {
+				return
+			}
+			w.views = views
+			w.known()
+			w.serve(theater(w.t, 0))
+			app, person := w.redeem(w.code1(w.rootURL+"/mcp"), nil).Access, w.token(testNetwork)
+			call := func(token, op string, in any) mcpAnswer {
+				return w.ask(w.rootURL, token, "tools/call", map[string]any{"name": op, "arguments": in})
+			}
+			unknown := call(app, "nothing", protocol.Empty{}).Error
+			if unknown == nil {
+				w.t.Fatal("an unknown tool was answered")
+			}
+			toApp, toPerson := w.marked(w.rootURL, app), w.marked(w.rootURL, person)
+			for op, in := range calls {
+				if _, ok := toApp[op]; ok {
+					w.t.Errorf("an app sees %s", op)
+				}
+				if got := call(app, op, in).Error; got == nil || got.Message != strings.Replace(unknown.Message, "nothing", op, 1) {
+					w.t.Errorf("an app called %s: %+v", op, got)
+				}
+				if _, ok := toPerson[op]; !ok {
+					w.t.Errorf("a person does not see %s", op)
+				}
+				if got := call(person, op, in).Error; got != nil {
+					w.t.Errorf("a person called %s: %+v", op, got)
+				}
+			}
+			for _, op := range []string{"search", "call_service", "theater__play"} {
+				if _, ok := toApp[op]; !ok {
+					w.t.Errorf("an app does not see %s", op)
+				}
+			}
+			w.code("REST", w.rest(app, "issue_token", calls["issue_token"], nil), "")
+		})
+	}
+}
+
 func TestServiceOperations(t *testing.T) {
 	each(t, "OPS-6 OPS-7", func(w *world) {
 		r, _ := w.serve(theater(w.t, 0))
@@ -347,11 +408,6 @@ func TestServiceOperations(t *testing.T) {
 				prefix := ""
 				if base == w.rootURL {
 					prefix = "theater__"
-					for _, hidden := range []string{"write_item", "issue_token", "remove_app"} {
-						if _, ok := names[hidden]; ok {
-							w.t.Errorf("an app sees %s", hidden)
-						}
-					}
 				}
 				for op, readOnly := range map[string]bool{"play": false, "pause": false, "seek": false, "stop": false, "list_videos": true, "player_status": true, "next_part": true} {
 					if got, ok := names[prefix+op]; !ok || got != readOnly {
@@ -376,7 +432,7 @@ func TestSignInDefences(t *testing.T) {
 		root := w.rootURL + "/mcp"
 		lost, kept := w.redeem(w.code1(root), nil), w.redeem(w.code1(root), nil)
 		again := func(token string) (out protocol.TokenResult, err error) {
-			return out, w.via(w.rootURL, token, "issue_token", protocol.TokenRequest{Audience: testNetwork}, &out)
+			return out, w.rest(token, "issue_token", protocol.TokenRequest{Audience: testNetwork}, &out)
 		}
 		first, err := again(lost.Access)
 		w.code("before", err, "")
