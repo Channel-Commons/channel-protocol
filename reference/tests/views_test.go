@@ -1,6 +1,6 @@
 package tests
 
-// Views are not part of the draft, so these cases are not in spec/conformance.
+// Views are not part of the draft, so their cases are not in spec/conformance.
 
 import (
 	"bytes"
@@ -35,6 +35,9 @@ type mcpAnswer struct {
 		}
 		Resources []struct{ URI, MimeType string }
 		Contents  []struct{ URI, MimeType, Text string }
+		Content   []struct{ Text string }
+		// StructuredContent is what a tool answered.
+		StructuredContent json.RawMessage
 	}
 }
 
@@ -259,6 +262,25 @@ func TestNextPart(t *testing.T) {
 			w.t.Errorf("what follows: %d parts, from %d to %d", len(more.Parts), got.Last, more.Last)
 		}
 
+		if w.mcp { // the picture is there once, and not where a model would read it
+			w.views = []string{s.Name}
+			w.startRoot()
+			w.until("the network offers the page", func() bool {
+				return w.marked(w.rootURL, w.token(testNetwork))["theater__next_part"] != nil
+			})
+			for _, at := range []struct{ base, token, tool string }{
+				{w.rootURL, w.token(testNetwork), "theater__next_part"}, {s.URL, w.token(s.Address), "next_part"}} {
+				a := w.ask(at.base, at.token, "tools/call", map[string]any{"name": at.tool, "arguments": map[string]any{}})
+				var once part
+				if err := json.Unmarshal(a.Result.StructuredContent, &once); err != nil || len(once.Parts) == 0 {
+					w.t.Errorf("%s: no picture, %v", at.tool, err)
+				}
+				if len(a.Result.Content) != 1 || len(a.Result.Content[0].Text) > 100 {
+					w.t.Errorf("%s repeats the picture as text", at.tool)
+				}
+			}
+		}
+
 		w.must(s, "stop", nil)
 		w.until("the picture stops", func() bool {
 			got, err := next(w.ana, map[string]any{"timeline": more.Timeline, "last": more.Last})
@@ -268,5 +290,50 @@ func TestNextPart(t *testing.T) {
 		if got, _ := next(w.ana, map[string]any{}); got.Status.State != protocol.Offline {
 			w.t.Errorf("after stop: %s", got.Status.State)
 		}
+	})
+}
+
+// OPS-8 and OPS-9. The network passes a channel's content on, to those that the
+// service gives it to, up to its own limit.
+func TestContentThroughTheNetwork(t *testing.T) {
+	each(t, "an operation answers with content", func(w *world) {
+		type size struct {
+			Size int `json:"size"`
+		}
+		cfg := text()
+		cfg.Channels[1].Access.Read = service.Ask
+		cfg.Operations = []service.Operation{service.Own("latest", "/answers", protocol.Read, true, "The latest answer",
+			func(_ context.Context, in size) (map[string]string, error) {
+				return map[string]string{"content": strings.Repeat("x", in.Size)}, nil
+			})}
+		_, s := w.serve(cfg)
+		latest := func(c *client.Client, through bool, n int) (int, error) {
+			var out struct{ Content string }
+			in := map[string]any{"size": n}
+			err := c.Do(w.ctx, s, "latest", in, &out)
+			if through {
+				out.Content = ""
+				err = c.Root(w.ctx, "call_service", protocol.CallRequest{Service: s.Name, Operation: "latest", Input: in}, &out)
+			}
+			return len(out.Content), err
+		}
+		for _, through := range []bool{false, true} {
+			_, err := latest(w.ben, through, 1000)
+			w.code("before a grant", err, protocol.AccessDenied)
+		}
+		w.grant(s, "ben", "/answers", protocol.Read)
+		for _, through := range []bool{false, true} {
+			got, err := latest(w.ben, through, 1000)
+			w.code("after a grant", err, "")
+			same(w, "content", got, 1000)
+		}
+		got, err := latest(w.ben, false, 5<<20)
+		w.code("a large answer, directly", err, "")
+		same(w, "content", got, 5<<20)
+		_, err = latest(w.ben, true, 5<<20)
+		w.code("a large answer, through the network", err, protocol.Unavailable)
+		got, err = latest(w.ben, true, 1000)
+		w.code("the next one", err, "")
+		same(w, "content", got, 1000)
 	})
 }

@@ -64,7 +64,7 @@ To try this without Tailscale, run `channel-network -local` with `{"people": [{"
 
 Some AI apps can show a page beside a tool's result, as [MCP Apps](https://github.com/modelcontextprotocol/ext-apps/blob/28501ce9f6db6f3adf170915ebdbb2dac6915da3/specification/draft/apps.mdx) describes. This tries a [draft proposal](../proposals/views.md). It is not part of the draft specification.
 
-A service with a player has one view, with its state, play, pause, seek, stop and the list of videos. A network offers views only for the services you name, in the file you give `-config`:
+A service with a player has one view, with the picture and sound, its state, play, pause, seek, stop and the list of videos. The picture passes through the network. Where an app cannot decode it, the page says so and keeps its controls. A network offers views only for the services you name, in the file you give `-config`:
 
 ```json
 "views": ["cinema"]

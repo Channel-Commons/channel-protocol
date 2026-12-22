@@ -9,7 +9,7 @@ Reviewed 2026-12-22, and updated the same day after a first view was built. The 
 | Can the network pass on a service's view as it passes on operations? | Yes. It is a small addition, but it needs a trust rule first |
 | Can a view make authenticated requests? | Yes, through the app's own connection, with nothing new to build. A direct REST call needs a new kind of credential |
 | Can a view play recorded snippets? | Yes, in any app that shows views. Video clips are large |
-| Can a view play a live channel? | Yes, in the ChatGPT desktop app, with the video passed through the app and decoded by the page. The draft does not let a network root carry it. Whether an app lets a view reach a service directly is untested |
+| Can a view play a live channel? | Yes, in the ChatGPT desktop app, with the video passed through the app and decoded by the page. The network root carries it, which the draft allows since 2026-12-22, in review. Whether an app lets a view reach a service directly is untested |
 | Which apps would show it today? | No terminal form of Claude Code, Codex or OpenCode. Of the first documented clients: Codex in the ChatGPT desktop app, and OpenCode desktop behind a switch |
 
 ## What MCP Apps adds to MCP
@@ -86,7 +86,8 @@ The view asks for the next second of the channel again and again, as it asks for
 - That app refuses `blob:` media, so a `<video>` element shows nothing. The view decoded the video itself with WebCodecs and drew it on a canvas, which loads nothing.
 - Drawing it was cheap. Carrying it was not: the network sent nearly three times the size of the video to each viewer, because results are text and an MCP answer holds them twice. [Measurements](../integrations/2026-12-22-video-in-an-ai-app.md#what-it-cost).
 - Mark the operation `"visibility": ["app"]`. ChatGPT then kept it, and the video, from the model.
-- The video passes through the network root. The draft [does not allow that](../../spec/draft/operations.md#network-root). A [draft proposal](../../proposals/view-content.md) asks for a narrow exception.
+- The video passes through the network root. The draft [now allows that](../../spec/draft/operations.md#network-root), with a [proposal in review](../../proposals/network-content.md).
+- The reference has since stopped sending a page's data twice.
 
 ### Live, straight from the service
 
@@ -135,7 +136,7 @@ Not tested here: Safari and phones, sound that starts unmuted, and any real view
 
 1. Done: a status and control view for one listed service, with the trust rules above.
 2. See it in the shipped apps. Done for the ChatGPT desktop app. Next OpenCode desktop with the switch on, then a bridge for Claude desktop.
-3. Decide the proposal. The draft puts web interfaces and storage [out of scope](../../spec/draft/README.md#scope), and says the root [carries no channel content](../../spec/draft/operations.md#network-root). Snippets, and live video through the app, would break the second.
+3. Decide the proposals on [views](../../proposals/views.md) and on [what a network can carry](../../proposals/network-content.md). The draft still puts web interfaces and storage [out of scope](../../spec/draft/README.md#scope).
 4. Still pictures and sound snippets.
 5. A player page and the narrow credential.
 6. Live play in the view, for apps and addresses that allow it.

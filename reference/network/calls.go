@@ -24,7 +24,7 @@ const (
 	offersLife = 10 * time.Second // how long a service's list of operations is reused
 	retryAfter = 2 * time.Second  // after it did not answer
 	maxOffers  = 40               // operations of one service
-	maxAnswer  = 4 << 20          // bytes that the network passes on
+	maxAnswer  = 4 << 20          // bytes of one answer that the network passes on
 	maxSchema  = 16 << 10
 	maxViews   = 4         // views of one service
 	maxView    = 256 << 10 // bytes of one view's page

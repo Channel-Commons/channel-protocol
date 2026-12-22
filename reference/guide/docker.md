@@ -85,7 +85,7 @@ A service does not have to run beside the network. On any machine with Docker, i
 - Use `-network channel`, or the network's full address.
 - Approve its device, then register it from your computer.
 
-The network root never carries the picture, so the service's machine needs the bandwidth, not the network's.
+Players get the picture from the service, so the service's machine needs the bandwidth. The network's machine needs it only for people who watch in a [page inside an AI app](../README.md#views-in-ai-apps): about 1.4 times the video for each of them, in and out.
 
 ## Look at what runs
 

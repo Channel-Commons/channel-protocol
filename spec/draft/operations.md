@@ -44,7 +44,9 @@ The root offers `describe`, the four queue operations on its channel `/`, and th
 | `list_apps` | `GET /v1/apps` | Identity | Your [apps](identity-and-access.md#apps). Only on a network that offers `oauth` |
 | `remove_app` | `POST /v1/apps/removals` | Identity | Stop renewing an app's tokens |
 
-A forwarded request MUST have the outcome of the same request sent directly. If the target cannot be reached, the root MUST answer `unavailable`. The root MUST NOT carry the content of another service's channels.
+A forwarded request MUST have the outcome of the same request sent directly, apart from the limit below. If the target cannot be reached, the root MUST answer `unavailable`.
+
+The root MAY carry the content of a service's channels in the requests and answers that it forwards. The service decides who gets it, as for a direct request. The root MAY limit the size of an answer that it passes on, and MUST answer `unavailable` for a larger one. A client that can reach the service SHOULD open media there, with `connect`. [What a network can see](identity-and-access.md#what-a-network-can-see) applies whether or not the root carries content.
 
 A listing gives no access. The root MUST list every registered service and channel to every identity unless the network documents a narrower rule.
 
