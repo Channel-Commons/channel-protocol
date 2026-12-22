@@ -26,6 +26,7 @@ type View struct {
 	Description string // completes "An app that shows views adds ..."
 	HTML        string
 	Operations  []string // operations that the page may call
+	PageOnly    []string // those of them that are of no use to a model
 	Shows       []string // operations whose result the page shows
 }
 
@@ -34,7 +35,8 @@ func (s *Service) views() []View {
 	var out []View
 	if p, _ := s.player(); p != nil {
 		out = append(out, View{Name: "player", Description: "controls for the player", HTML: playerPage,
-			Operations: []string{"list_videos", "player_status", "play", "pause", "seek", "stop"},
+			Operations: []string{"list_videos", "player_status", "play", "pause", "seek", "stop", nextPart},
+			PageOnly:   []string{nextPart},
 			Shows:      []string{"player_status"}})
 	}
 	return append(out, s.cfg.Views...)
@@ -56,6 +58,11 @@ func (s *Service) checkViews(ops []*rpc.Op) error {
 				return fmt.Errorf("view %s names an unknown operation %s", v.Name, name)
 			}
 		}
+		for _, name := range v.PageOnly {
+			if !slices.Contains(v.Operations, name) || slices.Contains(v.Shows, name) {
+				return fmt.Errorf("view %s cannot keep %s for its page", v.Name, name)
+			}
+		}
 		for _, name := range v.Shows {
 			if shown[name] {
 				return fmt.Errorf("two views show the result of %s", name)
@@ -70,9 +77,9 @@ func (s *Service) checkViews(ops []*rpc.Op) error {
 func (s *Service) serveViews(server *rpc.Server) {
 	var list protocol.ViewList
 	for _, v := range s.views() {
-		list.Views = append(list.Views, protocol.View{Name: v.Name, Description: v.Description, Operations: v.Operations, Shows: v.Shows})
+		list.Views = append(list.Views, protocol.View{Name: v.Name, Description: v.Description, Operations: v.Operations, PageOnly: v.PageOnly, Shows: v.Shows})
 		server.Views = append(server.Views, &rpc.View{URI: "ui://" + s.cfg.Name + "/" + v.Name, Name: v.Name,
-			Description: v.Description, HTML: v.HTML, Shows: v.Shows, Calls: v.Operations})
+			Description: v.Description, HTML: v.HTML, Shows: v.Shows, Calls: v.Operations, PageOnly: v.PageOnly})
 		server.Routes["GET /v1/views/"+v.Name] = func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			// Opened in a browser, the page must not act as this service's own.

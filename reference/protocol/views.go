@@ -14,6 +14,7 @@ type ViewList struct {
 type View struct {
 	Name        string   `json:"name"`
 	Description string   `json:"description"`
-	Operations  []string `json:"operations"` // the service's own operations that the page may call
-	Shows       []string `json:"shows"`      // operations whose result the page shows
+	Operations  []string `json:"operations"`          // the service's own operations that the page may call
+	Shows       []string `json:"shows"`               // operations whose result the page shows
+	PageOnly    []string `json:"page_only,omitempty"` // those of Operations that are of no use to a model
 }

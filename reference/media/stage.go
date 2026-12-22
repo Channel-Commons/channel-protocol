@@ -151,6 +151,21 @@ func (s *Stage) Serve(ctx context.Context, w *rpc.Stream, parts []string) error 
 	return nil
 }
 
+// After returns what follows a part that Recent numbered. Asking counts as
+// watching, so it wakes an idle channel as a viewer does.
+func (s *Stage) After(ctx context.Context, timeline string, last int) (Recent, error) {
+	s.count(&s.viewers, 1)
+	defer s.count(&s.viewers, -1)
+	if s.Live() == nil {
+		if _, err := s.Connect(ctx, protocol.Parts(protocol.AudioVideo)); err != nil {
+			return Recent{}, err
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	return s.after(ctx, timeline, last)
+}
+
 func (s *Stage) count(who *int, by int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

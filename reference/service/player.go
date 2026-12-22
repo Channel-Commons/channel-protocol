@@ -23,6 +23,20 @@ type seekInput struct {
 	Position float64 `json:"position" jsonschema:"seconds from the beginning"`
 }
 
+type partInput struct {
+	Timeline string `json:"timeline,omitempty" jsonschema:"timeline of the last answer"`
+	Last     int    `json:"last,omitempty" jsonschema:"last of the last answer"`
+}
+
+// partResult is a piece of the channel for a page that cannot open a stream.
+type partResult struct {
+	Status   media.Status `json:"status"`
+	Timeline string       `json:"timeline,omitempty"`
+	Last     int          `json:"last,omitempty"`
+	Start    []byte       `json:"start,omitempty"` // set when the page has to begin again
+	Parts    [][]byte     `json:"parts,omitempty"` // fragmented MP4, about a second each
+}
+
 type videoList struct {
 	Videos []media.Video `json:"videos"`
 }
@@ -36,6 +50,11 @@ func (s *Service) player() (*media.Player, string) {
 	}
 	return nil, ""
 }
+
+// nextPart is the operation that feeds the page's picture. This carries a
+// channel's content through the network, which the draft does not allow. It is
+// here to try whether an app can show video at all.
+const nextPart = "next_part"
 
 // checkPlayers allows one player feeding one media channel, because its
 // operations do not name a channel.
@@ -123,6 +142,14 @@ func (s *Service) playerOps() []*rpc.Op {
 		own(s, "seek", channel, protocol.Write, false, "Move to a time in the current video. It stays playing or paused",
 			func(ctx context.Context, in seekInput) (media.Status, error) {
 				return status(p.Seek(ctx, in.Position))
+			}),
+		own(s, nextPart, channel, protocol.Read, true, "Only for the player's page. Returns the next second or so of picture and sound, encoded. It is of no use as text",
+			func(ctx context.Context, in partInput) (partResult, error) {
+				got, err := p.After(ctx, in.Timeline, in.Last)
+				if protocol.Code(err) == protocol.Unavailable {
+					err = nil // stopped or just stopping. The status says so
+				}
+				return partResult{p.Now(), got.Timeline, got.Last, got.Start, got.Parts}, err
 			}),
 		own(s, "stop", channel, protocol.Write, false, "Take the channel offline. Play continues from the same position",
 			func(context.Context, protocol.Empty) (media.Status, error) { return status(p.Stop()) }),

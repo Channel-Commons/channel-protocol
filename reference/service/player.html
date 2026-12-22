@@ -11,6 +11,8 @@
   :root[data-theme="dark"] { color-scheme: dark; }
   * { box-sizing: border-box; }
   body { margin: 0; padding: 12px; background: transparent; color: var(--color-text-primary, CanvasText); font: 14px/1.4 var(--font-sans, system-ui, sans-serif); }
+  video { display: block; width: 100%; max-width: 560px; margin: 0 0 8px; aspect-ratio: 16 / 9; background: #000; border-radius: 6px; }
+  [hidden] { display: none !important; }
   header { display: flex; gap: 8px; align-items: baseline; }
   h1 { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
   #mode { flex: none; font-size: 12px; opacity: .7; }
@@ -26,6 +28,7 @@
 </style>
 </head>
 <body>
+<video id="film" muted playsinline hidden></video>
 <header><span id="mode">…</span><h1 id="title">Player</h1></header>
 <div class="time">
   <span id="at">0:00</span>
@@ -35,6 +38,7 @@
 <div class="row">
   <button id="toggle" disabled>Play</button>
   <button id="stop" disabled>Stop</button>
+  <button id="sound" hidden>Sound on</button>
   <button id="choose" aria-expanded="false">Videos</button>
   <button id="again">Refresh</button>
 </div>
@@ -49,6 +53,13 @@ const $ = id => document.getElementById(id);
 const waiting = new Map();
 let nextID = 1, status = null, heard = 0, used = Date.now();
 let busy = 0, ticks = 0, stalled = false, dragging = false, ended = false;
+
+// The picture arrives in parts of about a second, each asked for like any other
+// tool. The page has no connection of its own. An app may not let a page play
+// video. The controls work without it.
+const film = $('film');
+let following = false, visible = true, blocked = '', timeline = '', last = 0;
+let source = null, buffer = null, parts = [];
 
 const send = message => parent.postMessage({jsonrpc: '2.0', ...message}, '*');
 
@@ -78,6 +89,8 @@ addEventListener('message', event => {
 });
 
 // value reads a tool's result, or throws what went wrong.
+const ask = async (name, args = {}) => value(await request('tools/call', {name: prefix + name, arguments: args}));
+
 function value(result) {
   let v = result && result.structuredContent;
   if (!v) try { v = JSON.parse(result.content.find(c => c.type === 'text').text); } catch {}
@@ -89,7 +102,7 @@ function value(result) {
 async function call(name, args = {}) {
   busy++;
   try {
-    const v = value(await request('tools/call', {name: prefix + name, arguments: args}));
+    const v = await ask(name, args);
     say();
     return v;
   } catch (e) {
@@ -124,7 +137,95 @@ function show(now) {
   $('bar').max = video ? Math.floor(video.seconds) : 0;
   $('length').textContent = clock(video ? video.seconds : 0);
   move();
+  if (now.mode === 'stopped' || !video) dark(); else follow();
 }
+
+// follow asks for the picture until the channel stops, the page is out of sight
+// or nobody has used it for ten minutes.
+const watching = () => !ended && !blocked && visible && !document.hidden && status?.video &&
+  status.mode !== 'stopped' && Date.now() - used < 600000;
+
+async function follow() {
+  if (following || !watching()) return;
+  following = true;
+  for (let failed = 0; watching();) {
+    try {
+      const got = await ask('next_part', timeline ? {timeline, last} : {});
+      if (watching() && got.parts) take(got);
+      show(got.status);
+      failed = got.parts ? 0 : failed + 1;
+      if (!got.parts) await new Promise(done => setTimeout(done, 1000));
+    } catch (e) {
+      if (++failed > 3) block(e.message);
+      await new Promise(done => setTimeout(done, 1000 * failed));
+    }
+  }
+  following = false;
+}
+
+function take(got) {
+  timeline = got.timeline;
+  last = got.last;
+  const bytes = got.parts.map(raw);
+  if (got.start) begin(raw(got.start), bytes); else parts.push(...bytes);
+  feed();
+}
+
+const raw = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+
+function begin(start, first) {
+  // The profile and level follow the name of the box that describes the picture.
+  const at = start.findIndex((b, i) => b === 97 && start[i + 1] === 118 && start[i + 2] === 99 && start[i + 3] === 67); // avcC
+  const codec = [...start.subarray(at + 5, at + 8)].map(b => b.toString(16).padStart(2, '0')).join('');
+  const type = 'video/mp4; codecs="avc1.' + codec + ', mp4a.40.2"';
+  if (!window.MediaSource?.isTypeSupported(type)) return block('this app cannot play the format');
+  const mine = source = new MediaSource();
+  buffer = null;
+  parts = [start, ...first];
+  film.src = URL.createObjectURL(mine);
+  film.hidden = $('sound').hidden = false;
+  mine.onsourceopen = () => {
+    if (source !== mine) return;
+    URL.revokeObjectURL(film.src);
+    buffer = mine.addSourceBuffer(type);
+    buffer.onupdateend = feed;
+    feed();
+  };
+}
+
+function feed() {
+  if (!buffer || buffer.updating || source.readyState !== 'open') return;
+  const have = film.buffered;
+  if (have.length) {
+    const from = have.start(0), to = have.end(have.length - 1);
+    // Begin a little behind the newest picture, and go there again after a gap.
+    if (film.currentTime < from || to - film.currentTime > 6) film.currentTime = Math.max(from, to - 2);
+    if (film.paused && to - film.currentTime > 1.9) film.play().catch(e => { if (e.name === 'NotAllowedError') say('Press Sound on to see the picture.'); });
+    if (film.currentTime - from > 30) return buffer.remove(from, film.currentTime - 10);
+  }
+  if (parts.length) buffer.appendBuffer(parts.shift());
+}
+
+function dark() {
+  source = buffer = null;
+  parts = [];
+  timeline = '';
+  last = 0;
+  film.removeAttribute('src');
+  film.load();
+  film.hidden = $('sound').hidden = true;
+}
+
+function block(why) {
+  if (blocked) return;
+  blocked = why;
+  dark();
+  say();
+}
+
+film.onwaiting = () => film.pause(); // feed goes on once there is enough again
+film.onerror = () => { if (film.getAttribute('src')) block(film.error?.message || 'the video failed'); };
+addEventListener('securitypolicyviolation', e => block('this app does not let a page play video (' + e.effectiveDirective + ')'));
 
 // move advances the position between answers.
 function move() {
@@ -142,7 +243,8 @@ function clock(seconds) {
 }
 
 function say(text) {
-  $('note').textContent = text || 'Controls act for everyone watching.';
+  $('note').textContent = text || 'Controls act for everyone watching.' +
+    (blocked ? ' No picture here: ' + blocked + '. Watch on another device.' : '');
 }
 
 function dress(context) {
@@ -156,6 +258,13 @@ function dress(context) {
 $('toggle').onclick = () => act(status.mode === 'playing' ? 'pause' : 'play');
 $('stop').onclick = () => act('stop');
 $('again').onclick = () => { used = Date.now(); refresh(); };
+$('sound').onclick = () => {
+  used = Date.now();
+  film.muted = !film.muted;
+  $('sound').textContent = film.muted ? 'Sound on' : 'Sound off';
+};
+new IntersectionObserver(seen => { visible = seen.at(-1).isIntersecting; follow(); }).observe($('toggle'));
+document.addEventListener('visibilitychange', follow);
 $('bar').oninput = () => { dragging = true; $('at').textContent = clock($('bar').valueAsNumber); };
 $('bar').onchange = () => { dragging = false; act('seek', {position: $('bar').valueAsNumber}); };
 
@@ -187,7 +296,7 @@ setInterval(() => {
   move();
   ticks++;
   const due = ticks === 3 || ticks % (status?.mode === 'playing' ? 5 : 30) === 0;
-  if (due && !busy && !stalled && !document.hidden && Date.now() - used < 600000) refresh();
+  if (due && !busy && !stalled && !following && !document.hidden && Date.now() - used < 600000) refresh();
 }, 1000);
 
 request('ui/initialize', {protocolVersion: '2026-01-26', appInfo: {name: 'channel-player', version: '0.1.0'}, appCapabilities: {}}).then(result => {

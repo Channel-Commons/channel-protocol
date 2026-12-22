@@ -92,6 +92,7 @@ type View struct {
 	URI, Name, Description, HTML string
 	Shows                        []string // tools whose results the page shows
 	Calls                        []string // tools the page may call
+	PageOnly                     []string // those of them to keep from the model
 }
 
 const viewType = "text/html;profile=mcp-app"
@@ -255,6 +256,9 @@ func forViews(t *mcp.Tool, views []*View) {
 	for _, v := range views {
 		if slices.Contains(v.Calls, t.Name) {
 			ui["visibility"] = []string{"model", "app"}
+		}
+		if slices.Contains(v.PageOnly, t.Name) {
+			ui["visibility"] = []string{"app"}
 		}
 		if slices.Contains(v.Shows, t.Name) {
 			ui["resourceUri"] = v.URI

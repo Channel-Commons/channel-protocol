@@ -32,6 +32,24 @@ type hub struct {
 	start     []byte
 	latest    []byte
 	listeners map[chan []byte]bool
+	recent    [][]byte      // the newest fragments, only of picture with sound
+	count     int           // fragments so far, so the number of the newest
+	next      chan struct{} // closed when another arrives or the output stops
+}
+
+const (
+	kept    = 12      // fragments that someone who asks for them can still get
+	joined  = 3       // of them for someone who has none yet
+	mostRaw = 1 << 20 // bytes in one answer, unless a single fragment is larger
+)
+
+// Recent is a piece of a channel, for someone who asks again and again instead
+// of listening.
+type Recent struct {
+	Timeline string
+	Start    []byte   // the initialization section, when they have to begin again
+	Parts    [][]byte // fragments in order. Each can be decoded without the ones before
+	Last     int      // number of the last one, to ask for what follows
 }
 
 // outputs names what each of ffmpeg's outputs carries.
@@ -123,7 +141,7 @@ func key(parts []string) string { return strings.Join(parts, "+") }
 func (s *output) begin(name string, start []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.hubs[name] = &hub{start: start, listeners: map[chan []byte]bool{}}
+	s.hubs[name] = &hub{start: start, listeners: map[chan []byte]bool{}, next: make(chan struct{})}
 }
 
 func (s *output) fragment(name string, f []byte) {
@@ -139,6 +157,14 @@ func (s *output) fragment(name string, f []byte) {
 		s.signal()
 	}
 	h.latest = f
+	h.count++
+	if name == outputs[0] {
+		if h.recent = append(h.recent, f); len(h.recent) > kept {
+			h.recent = slices.Clone(h.recent[1:])
+		}
+	}
+	close(h.next)
+	h.next = make(chan struct{})
 	for l := range h.listeners {
 		select {
 		case l <- f:
@@ -156,6 +182,7 @@ func (s *output) stop() {
 		for l := range h.listeners {
 			close(l)
 		}
+		close(h.next)
 	}
 	s.hubs = map[string]*hub{}
 	s.timeline = protocol.Timeline{}
@@ -182,6 +209,42 @@ func (s *output) await(ctx context.Context, parts []string) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-changed:
+		}
+	}
+}
+
+// after returns the fragments of picture with sound that follow a numbered one.
+// If there is none yet, it waits for the next until ctx ends, and then returns
+// no parts. Someone on another timeline, or too far behind, begins again.
+func (s *output) after(ctx context.Context, timeline string, last int) (Recent, error) {
+	for {
+		s.mu.Lock()
+		h := s.hubs[outputs[0]]
+		if h == nil || h.count == 0 {
+			s.mu.Unlock()
+			return Recent{}, protocol.Errorf(protocol.Unavailable, "the source is not playing now")
+		}
+		out, first := Recent{Timeline: s.timeline.ID, Last: last}, h.count-len(h.recent) // the number before the oldest
+		if timeline != s.timeline.ID || last < first || last > h.count {
+			out.Start, out.Last = h.start, max(first, h.count-joined)
+		}
+		size := 0
+		for _, f := range h.recent[out.Last-first:] {
+			if size += len(f); size > mostRaw && len(out.Parts) > 0 {
+				break
+			}
+			out.Parts = append(out.Parts, f)
+			out.Last++
+		}
+		next := h.next
+		s.mu.Unlock()
+		if len(out.Parts) > 0 {
+			return out, nil
+		}
+		select {
+		case <-ctx.Done():
+			return out, nil
+		case <-next:
 		}
 	}
 }

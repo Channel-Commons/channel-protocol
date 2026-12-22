@@ -292,7 +292,7 @@ func TestServiceOperations(t *testing.T) {
 		w.code("no identity", w.stranger().Root(w.ctx, "call_service", protocol.CallRequest{Service: "theater", Operation: "play"}, nil), protocol.AccessDenied)
 		var found protocol.ServiceResult
 		w.code("look up", w.ben.Root(w.ctx, "get_service", protocol.NameRequest{Name: "theater"}, &found), "")
-		same(w, "listed", len(found.Operations), 6)
+		same(w, "listed", len(found.Operations), 7)
 		r.stop()
 		w.code("stopped", call("theater", "player_status"), protocol.Unavailable)
 	})
@@ -353,7 +353,7 @@ func TestServiceOperations(t *testing.T) {
 						}
 					}
 				}
-				for op, readOnly := range map[string]bool{"play": false, "pause": false, "seek": false, "stop": false, "list_videos": true, "player_status": true} {
+				for op, readOnly := range map[string]bool{"play": false, "pause": false, "seek": false, "stop": false, "list_videos": true, "player_status": true, "next_part": true} {
 					if got, ok := names[prefix+op]; !ok || got != readOnly {
 						w.t.Errorf("tool %s: listed %v, read only %v", prefix+op, ok, got)
 					}

@@ -141,6 +141,9 @@ func (n *Network) readViews(ctx context.Context, service, url string, ops []prot
 			continue
 		}
 		v.Operations, v.Shows = slices.DeleteFunc(v.Operations, unknown), slices.DeleteFunc(v.Shows, unknown)
+		v.PageOnly = slices.DeleteFunc(v.PageOnly, func(name string) bool {
+			return !slices.Contains(v.Operations, name) || slices.Contains(v.Shows, name)
+		})
 		page, err := n.read(ctx, url+"/v1/views/"+v.Name, "text/html")
 		if err != nil {
 			n.cfg.Log.Warn("view not read", "service", service, "view", v.Name, "error", err)
@@ -320,6 +323,9 @@ func (n *Network) tools(ctx context.Context, h http.Header, all []*rpc.Op) ([]*r
 			}
 			for _, name := range v.Operations {
 				page.Calls = append(page.Calls, prefix+name)
+			}
+			for _, name := range v.PageOnly {
+				page.PageOnly = append(page.PageOnly, prefix+name)
 			}
 			views = append(views, page)
 		}

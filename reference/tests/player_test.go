@@ -243,7 +243,8 @@ func TestMediaPlayer(t *testing.T) {
 			"play":          "/film write false POST /v1/operations/play true",
 			"pause":         "/film write false POST /v1/operations/pause true",
 			"seek":          "/film write false POST /v1/operations/seek true",
-			"stop":          "/film write false POST /v1/operations/stop true"})
+			"stop":          "/film write false POST /v1/operations/stop true",
+			"next_part":     "/film read true POST /v1/operations/next_part true"})
 
 		_, err = w.control(w.ben, s, "player_status", nil)
 		w.code("status without access", err, protocol.AccessDenied)
