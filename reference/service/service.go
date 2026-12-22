@@ -74,6 +74,7 @@ type Service struct {
 	mu        sync.Mutex
 	st        state
 	listeners map[string]map[*listener]bool
+	waiting   map[string]chan struct{} // closed when a queue gets an item
 }
 
 type listener struct{ items chan protocol.Item }
@@ -566,6 +567,7 @@ func (s *Service) write(_ context.Context, c *rpc.Caller, in protocol.WriteReque
 		e.Item.MediaType = "text/plain"
 	}
 	out.Item = q.Add(e)
+	s.arrived(in.Channel)
 	queue.Remember(q.Seen, digest, out.Item)
 	return out, s.save()
 }

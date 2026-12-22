@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/url"
@@ -198,5 +199,51 @@ func TestDemo(t *testing.T) {
 		same(w, "both hear it", []string{<-answers, <-answers}, []string{"One stream.", "One stream."})
 		_, err = w.pull(w.cal, s, "/questions", 0)
 		w.code("cal reads questions", err, protocol.AccessDenied)
+	})
+}
+
+func TestOwnQueues(t *testing.T) {
+	t.Parallel()
+	each(t, "own queues", func(w *world) {
+		r, s := w.serve(text())
+		type took struct {
+			item protocol.Item
+			err  error
+		}
+		taken := make(chan took, 1)
+		go func() {
+			item, err := r.Take(w.ctx, "/questions")
+			taken <- took{item, err}
+		}()
+		same(w, "access", w.access(w.ben, s, "/questions", "write"), "granted")
+		same(w, "access", w.access(w.ben, s, "/archive", "read"), "granted")
+		time.Sleep(50 * time.Millisecond) // Take is waiting
+		w.code("write", w.write(w.ben, s, "/questions", "q-1", "Why?"), "")
+		select {
+		case got := <-taken:
+			w.code("take", got.err, "")
+			same(w, "taken", []string{got.item.Content, got.item.Writer}, []string{"Why?", "ben"})
+		case <-time.After(5 * time.Second):
+			t.Fatal("Take did not return")
+		}
+		left, err := w.pull(w.ana, s, "/questions", 0)
+		w.code("pull", err, "")
+		same(w, "consumed", content(left), "(none)")
+
+		_, err = r.Put("/archive", "Because.")
+		w.code("put", err, "")
+		got, err := w.pull(w.ben, s, "/archive", 0)
+		w.code("pull", err, "")
+		same(w, "put", []string{content(got), got.Item.Writer}, []string{"Because.", "helpdesk"})
+
+		_, err = r.Take(w.ctx, "/answers")
+		w.code("take from a broadcast", err, protocol.InvalidRequest)
+		_, err = r.Put("/archive", "")
+		w.code("put nothing", err, protocol.InvalidRequest)
+		ctx, cancel := context.WithTimeout(w.ctx, 100*time.Millisecond)
+		defer cancel()
+		if _, err := r.Take(ctx, "/questions"); err != context.DeadlineExceeded {
+			t.Errorf("take from an empty queue: %v", err)
+		}
 	})
 }
