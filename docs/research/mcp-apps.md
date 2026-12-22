@@ -84,9 +84,9 @@ The service serves its own player page, and the view or the model gives the pers
 The view asks for the next second of the channel again and again, as it asks for any tool. [Tried in the ChatGPT desktop app](../integrations/2026-12-22-video-in-an-ai-app.md): it worked, about two seconds behind.
 
 - That app refuses `blob:` media, so a `<video>` element shows nothing. The view decoded the video itself with WebCodecs and drew it on a canvas, which loads nothing.
-- It cost about 150 KB a second for 1280 by 720, a third more than the video itself, because results are text.
+- Drawing it was cheap. Carrying it was not: the network sent nearly three times the size of the video to each viewer, because results are text and an MCP answer holds them twice. [Measurements](../integrations/2026-12-22-video-in-an-ai-app.md#what-it-cost).
 - Mark the operation `"visibility": ["app"]`. ChatGPT then kept it, and the video, from the model.
-- The video passes through the network root. The draft [does not allow that](../../spec/draft/operations.md#network-root).
+- The video passes through the network root. The draft [does not allow that](../../spec/draft/operations.md#network-root). A [draft proposal](../../proposals/view-content.md) asks for a narrow exception.
 
 ### Live, straight from the service
 
