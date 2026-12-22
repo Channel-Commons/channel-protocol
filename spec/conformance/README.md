@@ -110,6 +110,8 @@ Roles: service and network root. Rules: [a service's own operations](../draft/op
 | OPS-5 | Send an unknown field, then a value out of range | `invalid_request` twice |
 | OPS-6 | Ask the root to forward `decide_access`, `pull_item` and an unknown name | `not_found` each time. The service receives nothing |
 | OPS-7 | Forward to a stopped service | `unavailable` |
+| OPS-8 | `ben` calls an operation that answers with a channel's content, before and after a grant of `read` | `access_denied`, then the same content |
+| OPS-9 | Ask the root for an answer larger than its limit, then for a small one | `unavailable`, then the answer. Asked directly, the service gives both |
 
 ## Identification
 

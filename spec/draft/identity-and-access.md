@@ -40,6 +40,10 @@ A service MUST check the signature with the network's key, the issuer, its own a
 
 `act` holds `network` when the root forwards a request. The service decides exactly as it would for a direct request.
 
+## What a network can see
+
+The people who run a network control it. It signs every token, so they can act as any identity at any service, and read every channel. This draft gives no protection from them. Before offering or sending something private, a participant should decide whether to trust them with it.
+
 ## Apps
 
 An app acts for an identity after the person has allowed it. On a network that offers `oauth`, the root is the authorization server, and each service and the root is a resource. A service MUST publish protected resource metadata that names the root. At the MCP endpoint on such a network, a request that carries neither a valid token nor `Channel-Revision` gets HTTP `401` with a link to that metadata, so that an app that does not know this draft can find where to sign in. The access token is a `channel-token` whose `aud` is the address of the requested resource, with the app's name in `app`.

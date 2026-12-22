@@ -245,8 +245,19 @@ func (s *Server) add(server *mcp.Server, op *Op, views []*View) {
 		forViews(t, views)
 	}
 	server.AddTool(t, func(ctx context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		return s.tool(ctx, r, op)
+		result, err := s.tool(ctx, r, op)
+		if err == nil && !result.IsError && forPage(op.Info.Name, views) {
+			// Such a result can be a second of video. MCP asks for the same
+			// data again as text, for a model that will not see it.
+			result.Content = []mcp.Content{&mcp.TextContent{Text: "Only for the page."}}
+		}
+		return result, err
 	})
+}
+
+// forPage says whether a tool is only for a page, and kept from the model.
+func forPage(name string, views []*View) bool {
+	return slices.ContainsFunc(views, func(v *View) bool { return slices.Contains(v.PageOnly, name) })
 }
 
 // forViews says which page shows a tool's result, and keeps every tool that no

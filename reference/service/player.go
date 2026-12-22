@@ -51,9 +51,8 @@ func (s *Service) player() (*media.Player, string) {
 	return nil, ""
 }
 
-// nextPart is the operation that feeds the page's picture. This carries a
-// channel's content through the network, which the draft does not allow. It is
-// here to try whether an app can show video at all.
+// nextPart is the operation that feeds the page's picture. The page can reach
+// only the app that shows it, so the picture passes through the network.
 const nextPart = "next_part"
 
 // checkPlayers allows one player feeding one media channel, because its

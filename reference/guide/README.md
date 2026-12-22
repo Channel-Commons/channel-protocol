@@ -19,7 +19,9 @@ Do them in order the first time. Afterwards, step 3 is the one you repeat.
 | Service | Offers channels and operations, decides who may use them, sends the media itself | One container and one device each, on any machine in the tailnet |
 | Client | Finds services and opens channels: the `channel` command, the Mac app, an AI app | A device of a person |
 
-The picture never passes through the network root. A client asks the root for a token, then connects to the service directly.
+A player asks the network root for a token, then gets the picture from the service directly. A page inside an AI app cannot do that, so its picture passes through the root.
+
+**Whoever runs the network can see everything in its channels.** Offer something private only on a network whose operator you trust.
 
 ## What you need
 

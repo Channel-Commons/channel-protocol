@@ -3,14 +3,14 @@
 - **Date and reviewer:** 2026-12-22, an AI agent of this project. A person used the app and pressed the buttons
 - **Result:** pass in the ChatGPT desktop app, on the second attempt, for picture, sound, Play, Pause, Stop and seek. The first attempt passed for Play, Pause and Stop only
 - **Protocol revision and source:** `draft-2026-12-21.3`, with views and two trial changes, `c3f1e99` and `83990fa`, which are not published
-- **Proposals:** [views that an AI app shows](../../proposals/views.md) and, written after the trial, [channel content in a view](../../proposals/view-content.md). Both are drafts. **This trial broke a rule of the draft on purpose**
+- **Proposals:** [views that an AI app shows](../../proposals/views.md) and, written after the trial, [what a network can see and carry](../../proposals/network-content.md). **This trial broke a rule of the draft on purpose**
 - **Participants:** the reference network root and service, which share their code; Codex in the ChatGPT desktop app 26.1215.61830, which is independent
 - **Environment:** network and service in containers on one server, the app on a Mac, all on one Tailscale network. The app signed in to the network as usual. One service with a generated ten-minute test pattern and tone, listed in the network's `views`
 - **Earlier result:** [a player view in two AI apps](2026-12-22-player-view-in-ai-apps.md), where no shipped desktop app had been seen showing the view
 
 ## The rule it broke
 
-The draft says that a root [must not carry the content of another service's channels](../../spec/draft/operations.md#network-root). Here the video passed through the root. The page asked the app to call an operation, `next_part`, about once a second. The app sent the call to the network, and the network passed it to the service. Each answer held about a second of picture and sound as text. The page had no credential and no connection of its own.
+At the time, the draft said that a root must not carry the content of another service's channels. [What a network can see and carry](../../proposals/network-content.md), in review, has since changed that text. Here the video passed through the root. The page asked the app to call an operation, `next_part`, about once a second. The app sent the call to the network, and the network passed it to the service. Each answer held about a second of picture and sound as text. The page had no credential and no connection of its own.
 
 ## Reproduce
 
@@ -62,4 +62,4 @@ Measured the same day with a program that asked as the page does.
 
 - One owner had the network, the service and the app, so nothing here tests whether a root may see another owner's content.
 
-Next: the founding maintainer reviews [channel content in a view](../../proposals/view-content.md). If the rule stays, a page can still control a channel, and people watch elsewhere.
+Next: a longer run, and a network whose services have different owners. After the trial, the reference stopped repeating a page's data as text, which should halve what the root sends. That has not been tried in the app.

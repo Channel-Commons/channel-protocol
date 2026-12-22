@@ -21,7 +21,7 @@ Ana asks her AI app what the cinema is playing. Today she gets a line of text. W
 4. While views are on, every tool that no view declared is for the model only (`"visibility": ["model"]`). An app's MCP connection also has none of the operations that the app was never shown.
 5. A network puts the tool prefix into the page where the page has `<meta name="channel-tool-prefix" content="">`.
 
-Views stay optional for every role. Sound and picture in a view, direct requests from a view to a service, and a common set of player operations are outside this proposal.
+Views stay optional for every role. How a network carries sound and picture for a view is in [what a network can see and carry](network-content.md). Direct requests from a view to a service, and a common set of player operations are outside this proposal.
 
 ## Alternatives
 
@@ -46,7 +46,7 @@ A service's description of its view is added to the tool's description, which th
 
 ## Evidence
 
-`reference/tests/views_test.go` checks the offer, the list, the guard and the refusals. In [a trial with two AI apps' programs](../docs/integrations/2026-12-22-player-view-in-ai-apps.md), a player view listed, played, paused, sought and stopped a film from OpenCode's view frame. In [a second trial](../docs/integrations/2026-12-22-video-in-an-ai-app.md), the ChatGPT desktop app showed the page on a Tailscale network, and its controls played, paused, moved and stopped the video. That trial also sent the video through the network root, which the draft forbids. [Channel content in a view](view-content.md) covers that separately. A service whose controls need more than one page and tool calls would argue for a richer description.
+`reference/tests/views_test.go` checks the offer, the list, the guard and the refusals. In [a trial with two AI apps' programs](../docs/integrations/2026-12-22-player-view-in-ai-apps.md), a player view listed, played, paused, sought and stopped a film from OpenCode's view frame. In [a second trial](../docs/integrations/2026-12-22-video-in-an-ai-app.md), the ChatGPT desktop app showed the page on a Tailscale network, and its controls played, paused, moved and stopped the video. That trial also sent the video through the network root, which the draft did not allow then. [What a network can see and carry](network-content.md) covers that separately. A service whose controls need more than one page and tool calls would argue for a richer description.
 
 ## Review
 

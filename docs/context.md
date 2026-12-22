@@ -12,8 +12,8 @@
 
 | Question | Authoritative record | Current position |
 | --- | --- | --- |
-| Which problem and roles are in scope? | [Proposals](../proposals/README.md) | Eight proposals accepted, and two in draft, on [views in AI apps](../proposals/views.md) and [channel content in a view](../proposals/view-content.md). The example is a hypothesis |
-| Which rules apply? | [Specification area](../spec/README.md) | Unreleased draft, revision `draft-2026-12-21.3` |
+| Which problem and roles are in scope? | [Proposals](../proposals/README.md) | Eight proposals accepted, one in review, on [what a network can see and carry](../proposals/network-content.md), and one in draft, on [views in AI apps](../proposals/views.md). The example is a hypothesis |
+| Which rules apply? | [Specification area](../spec/README.md) | Unreleased draft, revision `draft-2026-12-21.3`. It already has the text of the proposal in review |
 | Which version can a provider implement? | [Release history](../CHANGELOG.md) | None |
 | What works between providers? | [Integration evidence](integrations/README.md) | Five trials. An independent AI app controlled a film, and [showed a player's view with video](integrations/2026-12-22-video-in-an-ai-app.md). AI agents of this project wrote a client and a service from the draft alone |
 | What remains before external patches? | [Publication checklist](maintainers/publication.md) | Terms, private contact and live checks pending |

@@ -1,6 +1,6 @@
 # Channel Protocol draft
 
-**Revision `draft-2026-12-21.3`. Unreleased.** All eight [proposals](../../proposals/README.md) behind it are accepted. The latest is [where a channel starts when it wakes](../../proposals/on-wake.md). Nothing here is a published requirement. Identify a trial by the Git commit it used.
+**Revision `draft-2026-12-21.3`. Unreleased.** Eight of the nine [proposals](../../proposals/README.md) behind it are accepted. **[What a network can see and carry](../../proposals/network-content.md) is still in review**, and its text is already here. Nothing here is a published requirement. Identify a trial by the Git commit it used.
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be interpreted as described in BCP 14, [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119.html) and [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174.html), when they appear in capitals.
 
@@ -9,9 +9,9 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be interpreted a
 | Part | Covers | Proposal |
 | --- | --- | --- |
 | [Records](records.md) | Identities, services, channels, addresses and errors | [First exchange](../../proposals/first-exchange.md), [stream types](../../proposals/stream-types.md) |
-| [Operations](operations.md) | Every operation, with its REST and MCP form | [First exchange](../../proposals/first-exchange.md), [service operations](../../proposals/service-operations.md) |
+| [Operations](operations.md) | Every operation, with its REST and MCP form | [First exchange](../../proposals/first-exchange.md), [service operations](../../proposals/service-operations.md), [network content](../../proposals/network-content.md) |
 | [Inputs and results](messages.md) | The fields of every operation | The same as operations |
-| [Identity and access](identity-and-access.md) | Identification, proofs, tokens, ownership and grants | [Identity and access](../../proposals/identity-and-access.md), [identification](../../proposals/identification.md) |
+| [Identity and access](identity-and-access.md) | Identification, proofs, tokens, ownership and grants | [Identity and access](../../proposals/identity-and-access.md), [identification](../../proposals/identification.md), [network content](../../proposals/network-content.md) |
 | [Delivery](delivery.md) | Queues, broadcasts and media | [Delivery](../../proposals/delivery.md), [channel state](../../proposals/channel-state.md), [where a channel starts](../../proposals/on-wake.md) |
 
 [Worked examples](../examples/README.md) are informative. [Conformance cases](../conformance/README.md) check the rules.
