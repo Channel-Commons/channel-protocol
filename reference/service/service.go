@@ -42,6 +42,8 @@ type Config struct {
 	// name as their source, and operations.
 	Feeds      map[string]media.Feed `json:"-"`
 	Operations []Operation           `json:"-"`
+	// Views are pages for AI apps, beside the player's own.
+	Views []View `json:"-"`
 
 	Network   string        `json:"-"` // entry URL of the network root
 	URL       string        `json:"-"` // where this service answers
@@ -166,6 +168,9 @@ func New(cfg Config) (*Service, error) {
 			return nil, fmt.Errorf("there are two operations named %s", op.Info.Name)
 		}
 		names[op.Info.Name] = true
+	}
+	if err := s.checkViews(s.operations()); err != nil {
+		return nil, err
 	}
 	s.link = client.New(cfg.Network, s.st.Key, cfg.HTTP, false)
 	return s, s.save()
@@ -364,6 +369,7 @@ func (s *Service) Handler() http.Handler {
 			rpc.WriteResource(w, s.cfg.Name, s.cfg.URL+path, s.cfg.Network)
 		}
 	}
+	s.serveViews(server)
 	return server.Handler()
 }
 

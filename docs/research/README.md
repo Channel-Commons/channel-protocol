@@ -19,6 +19,7 @@ Use these notes to design the process of making a standard. They summarize outsi
 - To test a requirement, use the [standards notes](standards.md) and [authoring exercise](../../spec/README.md).
 - To choose release conventions, use the [version comparison](../maintainers/releases.md).
 - To review licensing or GitHub configuration, use the [publication guide](../maintainers/publication.md).
+- To weigh views, media and access for AI apps, use the [MCP Apps notes](mcp-apps.md).
 
 ## Maintain these notes
 

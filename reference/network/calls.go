@@ -4,12 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
 	"net/http"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Channel-Commons/channel-protocol/reference/protocol"
 	"github.com/Channel-Commons/channel-protocol/reference/rpc"
@@ -21,7 +26,18 @@ const (
 	maxOffers  = 40               // operations of one service
 	maxAnswer  = 4 << 20          // bytes that the network passes on
 	maxSchema  = 16 << 10
+	maxViews   = 4         // views of one service
+	maxView    = 256 << 10 // bytes of one view's page
 )
+
+// toolPrefix is where a view expects the prefix of its service's tools.
+const toolPrefix = `<meta name="channel-tool-prefix" content="">`
+
+// view is a page of a listed service, as the network last read it.
+type view struct {
+	protocol.View
+	html string
+}
 
 var (
 	operationName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
@@ -31,6 +47,7 @@ var (
 // offers is what a service adds, as it last described it.
 type offers struct {
 	ops    []protocol.Operation
+	views  []view
 	err    error
 	until  time.Time
 	asking chan struct{} // closed when a request for the description ends
@@ -76,10 +93,18 @@ func (n *Network) ask(name, url string, o *offers) {
 	defer cancel()
 	var d protocol.Description
 	err := n.via.Call(ctx, url, "", "describe", nil, &d, nil)
+	var ops []protocol.Operation
+	var views []view
+	if err == nil {
+		ops = usable(d.Operations)
+		if slices.Contains(n.cfg.Views, name) {
+			views = n.readViews(ctx, name, url, ops)
+		}
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if err == nil {
-		o.ops, o.err, o.until = usable(d.Operations), nil, time.Now().Add(offersLife)
+		o.ops, o.views, o.err, o.until = ops, views, nil, time.Now().Add(offersLife)
 	} else {
 		n.cfg.Log.Warn("operations not read", "service", name, "error", err)
 		o.until = time.Now().Add(retryAfter)
@@ -89,6 +114,72 @@ func (n *Network) ask(name, url string, o *offers) {
 	}
 	close(o.asking)
 	o.asking = nil
+}
+
+// readViews reads the pages of a service whose views the operator listed. Like
+// its operations, what the service says about them is not trusted.
+func (n *Network) readViews(ctx context.Context, service, url string, ops []protocol.Operation) []view {
+	unknown := func(name string) bool {
+		return !slices.ContainsFunc(ops, func(op protocol.Operation) bool { return op.Name == name })
+	}
+	raw, err := n.read(ctx, url+"/v1/views", "application/json")
+	var list protocol.ViewList
+	if err == nil {
+		err = json.Unmarshal(raw, &list)
+	}
+	if err != nil {
+		n.cfg.Log.Warn("views not read", "service", service, "error", err)
+		return nil
+	}
+	var out []view
+	for _, v := range list.Views {
+		if len(out) == maxViews {
+			break
+		}
+		if !operationName.MatchString(v.Name) || protocol.CheckText("description", v.Description, 200, true) != nil ||
+			slices.ContainsFunc(out, func(other view) bool { return other.Name == v.Name }) {
+			continue
+		}
+		v.Operations, v.Shows = slices.DeleteFunc(v.Operations, unknown), slices.DeleteFunc(v.Shows, unknown)
+		page, err := n.read(ctx, url+"/v1/views/"+v.Name, "text/html")
+		if err != nil {
+			n.cfg.Log.Warn("view not read", "service", service, "view", v.Name, "error", err)
+			continue
+		}
+		out = append(out, view{v, string(page)})
+	}
+	return out
+}
+
+// read gets a small document of one kind from a service.
+func (n *Network) read(ctx context.Context, url, kind string) ([]byte, error) {
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	got, err := n.via.HTTP.Do(r)
+	if err != nil {
+		return nil, err
+	}
+	defer got.Body.Close()
+	if is, _, _ := mime.ParseMediaType(got.Header.Get("Content-Type")); got.StatusCode != http.StatusOK || is != kind {
+		return nil, fmt.Errorf("the service answered %d with %q", got.StatusCode, is)
+	}
+	raw, err := io.ReadAll(io.LimitReader(got.Body, maxView+1))
+	if err == nil && (len(raw) > maxView || !utf8.Valid(raw)) {
+		err = errors.New("the document is too large or is not text")
+	}
+	return raw, err
+}
+
+// shown returns the views read with a service's operations.
+func (n *Network) shown(service string) []view {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if l := n.s.Services[service]; l != nil && !l.Withdrawn && n.offers[l.URL] != nil {
+		return n.offers[l.URL].views
+	}
+	return nil
 }
 
 // usable keeps the operations that follow the draft. The list comes from the
@@ -175,18 +266,28 @@ func (n *Network) pass(ctx context.Context, c *rpc.Caller, service, operation st
 	return out, err
 }
 
-// tools shows an MCP client the operations of every service that is online. An
-// app does not see what it may not use.
-func (n *Network) tools(ctx context.Context, h http.Header, all []*rpc.Op) []*rpc.Op {
+// notForApps are operations of the root that an app is not shown.
+var notForApps = []string{"write_item", "inspect_queue", "pull_item", "ack_item", "issue_token", "list_apps", "remove_app"}
+
+// tools shows an MCP client the operations of every service that is online,
+// and the views of those that the operator listed. An app does not see what it
+// may not use.
+func (n *Network) tools(ctx context.Context, h http.Header, all []*rpc.Op) ([]*rpc.Op, []*rpc.View) {
 	bearer, _ := strings.CutPrefix(h.Get("Authorization"), "Bearer ")
 	c, err := n.authenticate(bearer)
 	if err != nil || c.Identity == "" {
-		return all
+		return all, nil
 	}
 	out := slices.Clone(all)
-	if c.App != "" {
+	switch {
+	case c.App == "":
+	case len(n.cfg.Views) > 0:
+		// A page may ask for a tool by name, listed or not. With views on, an
+		// app's MCP connection has none of these at all.
+		out = slices.DeleteFunc(out, func(op *rpc.Op) bool { return slices.Contains(notForApps, op.Info.Name) })
+	default:
 		for i, op := range out {
-			if slices.Contains([]string{"write_item", "inspect_queue", "pull_item", "ack_item", "issue_token", "list_apps", "remove_app"}, op.Info.Name) {
+			if slices.Contains(notForApps, op.Info.Name) {
 				hidden := *op
 				hidden.Unlisted = true
 				out[i] = &hidden
@@ -208,10 +309,23 @@ func (n *Network) tools(ctx context.Context, h http.Header, all []*rpc.Op) []*rp
 		asking.Go(func() { found[i], _ = n.added(ctx, name, false) })
 	}
 	asking.Wait()
+	var views []*rpc.View
 	for i, name := range names {
+		prefix := name + "__"
+		for _, v := range n.shown(name) {
+			page := &rpc.View{URI: "ui://" + name + "/" + v.Name, Name: prefix + v.Name, Description: v.Description,
+				HTML: strings.Replace(v.html, toolPrefix, `<meta name="channel-tool-prefix" content="`+prefix+`">`, 1)}
+			for _, name := range v.Shows {
+				page.Shows = append(page.Shows, prefix+name)
+			}
+			for _, name := range v.Operations {
+				page.Calls = append(page.Calls, prefix+name)
+			}
+			views = append(views, page)
+		}
 		for _, op := range found[i] {
 			operation := op.Name
-			op.Name = name + "__" + op.Name
+			op.Name = prefix + op.Name
 			if !toolName.MatchString(op.Name) {
 				continue
 			}
@@ -221,5 +335,5 @@ func (n *Network) tools(ctx context.Context, h http.Header, all []*rpc.Op) []*rp
 			}))
 		}
 	}
-	return out
+	return out, views
 }

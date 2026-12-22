@@ -40,7 +40,11 @@ type Config struct {
 	Closed bool
 	// Apps lists the client identifiers of apps that may ask people to sign
 	// in. Each is the URL of the app's own description.
-	Apps       []string
+	Apps []string
+	// Views lists the services whose views the network offers to AI apps. A
+	// view is a page that can have the app call its service's tools, with the
+	// person's rights. Views are not part of the draft.
+	Views      []string
 	RenewAgain time.Duration // how long a used renewal token still works, default 30 seconds
 }
 
@@ -195,7 +199,7 @@ func rootChannel(path string) error {
 // Handler serves the root.
 func (n *Network) Handler() http.Handler {
 	s := &rpc.Server{Name: n.cfg.Name, Authenticate: n.authenticate, Ready: func() error { return nil }, Log: n.cfg.Log,
-		Tools: n.tools, Recognise: n.recognisedCaller, Routes: n.signInRoutes(),
+		Tools: n.tools, Guarded: len(n.cfg.Views) > 0, Recognise: n.recognisedCaller, Routes: n.signInRoutes(),
 		Instructions: "A Channel network. Tools named SERVICE__OPERATION act on that service at once and for everyone who uses its channel. " +
 			"search finds services and channels. An operation that needs a right you lack is refused. request_access asks the owner for it."}
 	if n.canSignIn() {

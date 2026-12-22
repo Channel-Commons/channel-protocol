@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="channel-tool-prefix" content="">
+<title>Player</title>
+<style>
+  :root { color-scheme: light dark; }
+  :root[data-theme="light"] { color-scheme: light; }
+  :root[data-theme="dark"] { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 12px; background: transparent; color: var(--color-text-primary, CanvasText); font: 14px/1.4 var(--font-sans, system-ui, sans-serif); }
+  header { display: flex; gap: 8px; align-items: baseline; }
+  h1 { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+  #mode { flex: none; font-size: 12px; opacity: .7; }
+  .time { display: flex; gap: 8px; align-items: center; margin: 8px 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .time input { flex: 1; min-width: 0; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { padding: 4px 12px; font: inherit; color: inherit; background: transparent; border: 1px solid var(--color-border-primary, color-mix(in srgb, currentColor 30%, transparent)); border-radius: 6px; cursor: pointer; }
+  button:hover:enabled { background: color-mix(in srgb, currentColor 10%, transparent); }
+  button:disabled { opacity: .4; cursor: default; }
+  ul { max-height: 200px; margin: 8px 0 0; padding: 0; overflow: auto; list-style: none; }
+  li button { width: 100%; text-align: left; border: 0; }
+  #note { margin: 8px 0 0; font-size: 12px; opacity: .7; }
+</style>
+</head>
+<body>
+<header><span id="mode">…</span><h1 id="title">Player</h1></header>
+<div class="time">
+  <span id="at">0:00</span>
+  <input id="bar" type="range" min="0" max="0" step="1" aria-label="Position" disabled>
+  <span id="length">0:00</span>
+</div>
+<div class="row">
+  <button id="toggle" disabled>Play</button>
+  <button id="stop" disabled>Stop</button>
+  <button id="choose" aria-expanded="false">Videos</button>
+  <button id="again">Refresh</button>
+</div>
+<ul id="videos" hidden></ul>
+<p id="note" role="status">Controls act for everyone watching.</p>
+<script>
+'use strict';
+// A view of the MCP Apps draft. It talks only to the app that shows it, and
+// reaches the service by asking the app to call the service's tools.
+const prefix = document.querySelector('meta[name="channel-tool-prefix"]').content;
+const $ = id => document.getElementById(id);
+const waiting = new Map();
+let nextID = 1, status = null, heard = 0, used = Date.now();
+let busy = 0, ticks = 0, stalled = false, dragging = false, ended = false;
+
+const send = message => parent.postMessage({jsonrpc: '2.0', ...message}, '*');
+
+function request(method, params) {
+  const id = nextID++;
+  send({id, method, params});
+  return new Promise((resolve, reject) => waiting.set(id, {resolve, reject}));
+}
+
+addEventListener('message', event => {
+  const m = event.data;
+  if (event.source !== parent || !m || m.jsonrpc !== '2.0') return;
+  if (!m.method) { // an answer
+    const asked = waiting.get(m.id);
+    if (!asked) return;
+    waiting.delete(m.id);
+    if (m.error) asked.reject(new Error(m.error.message)); else asked.resolve(m.result);
+  } else if (m.id !== undefined) { // the app asks for something
+    const known = m.method === 'ping' || m.method === 'ui/resource-teardown';
+    if (m.method === 'ui/resource-teardown') ended = true;
+    send(known ? {id: m.id, result: {}} : {id: m.id, error: {code: -32601, message: 'Method not found'}});
+  } else if (m.method === 'ui/notifications/tool-result') {
+    try { show(value(m.params)); } catch (e) { say(e.message); }
+  } else if (m.method === 'ui/notifications/host-context-changed') {
+    dress(m.params);
+  }
+});
+
+// value reads a tool's result, or throws what went wrong.
+function value(result) {
+  let v = result && result.structuredContent;
+  if (!v) try { v = JSON.parse(result.content.find(c => c.type === 'text').text); } catch {}
+  if (v && v.error) throw new Error(v.error.message);
+  if (!v || result.isError) throw new Error('The call failed.');
+  return v;
+}
+
+async function call(name, args = {}) {
+  busy++;
+  try {
+    const v = value(await request('tools/call', {name: prefix + name, arguments: args}));
+    say();
+    return v;
+  } catch (e) {
+    say(e.message);
+  } finally {
+    busy--;
+  }
+}
+
+async function act(name, args) {
+  used = Date.now();
+  const now = await call(name, args);
+  if (now) show(now);
+}
+
+async function refresh() {
+  const now = await call('player_status');
+  stalled = !now;
+  if (now) show(now);
+}
+
+function show(now) {
+  status = now;
+  heard = Date.now();
+  const video = now.video;
+  $('title').textContent = video ? video.title : 'No video chosen';
+  $('mode').textContent = {playing: 'Playing', paused: 'Paused'}[now.mode] || 'Stopped';
+  $('toggle').textContent = now.mode === 'playing' ? 'Pause' : 'Play';
+  $('toggle').disabled = !video;
+  $('stop').disabled = now.mode === 'stopped';
+  $('bar').disabled = !video;
+  $('bar').max = video ? Math.floor(video.seconds) : 0;
+  $('length').textContent = clock(video ? video.seconds : 0);
+  move();
+}
+
+// move advances the position between answers.
+function move() {
+  if (!status || dragging) return;
+  const since = status.mode === 'playing' ? (Date.now() - heard) / 1000 : 0;
+  const at = Math.min(status.position + since, status.video ? status.video.seconds : 0);
+  $('bar').value = Math.floor(at);
+  $('at').textContent = clock(at);
+}
+
+function clock(seconds) {
+  const t = Math.floor(seconds || 0), two = n => String(n).padStart(2, '0');
+  const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60;
+  return (h ? h + ':' + two(m) : m) + ':' + two(t % 60);
+}
+
+function say(text) {
+  $('note').textContent = text || 'Controls act for everyone watching.';
+}
+
+function dress(context) {
+  if (!context) return;
+  if (context.theme) document.documentElement.dataset.theme = context.theme;
+  for (const [name, v] of Object.entries(context.styles?.variables || {})) {
+    if (v) document.documentElement.style.setProperty(name, v);
+  }
+}
+
+$('toggle').onclick = () => act(status.mode === 'playing' ? 'pause' : 'play');
+$('stop').onclick = () => act('stop');
+$('again').onclick = () => { used = Date.now(); refresh(); };
+$('bar').oninput = () => { dragging = true; $('at').textContent = clock($('bar').valueAsNumber); };
+$('bar').onchange = () => { dragging = false; act('seek', {position: $('bar').valueAsNumber}); };
+
+function open(yes) {
+  $('videos').hidden = !yes;
+  $('choose').setAttribute('aria-expanded', String(yes));
+}
+
+$('choose').onclick = async () => {
+  if (!$('videos').hidden) return open(false);
+  used = Date.now();
+  const found = await call('list_videos');
+  if (!found) return;
+  $('videos').replaceChildren(...found.videos.map(video => {
+    const button = document.createElement('button');
+    button.textContent = video.title + ' (' + clock(video.seconds) + ')';
+    button.onclick = () => { open(false); act('play', {video: video.video}); };
+    const item = document.createElement('li');
+    item.append(button);
+    return item;
+  }));
+  open(true);
+};
+
+// Ask again now and then, but not for longer than ten minutes after the person
+// last used the view, and not after asking failed.
+setInterval(() => {
+  if (ended) return;
+  move();
+  ticks++;
+  const due = ticks === 3 || ticks % (status?.mode === 'playing' ? 5 : 30) === 0;
+  if (due && !busy && !stalled && !document.hidden && Date.now() - used < 600000) refresh();
+}, 1000);
+
+request('ui/initialize', {protocolVersion: '2026-01-26', appInfo: {name: 'channel-player', version: '0.1.0'}, appCapabilities: {}}).then(result => {
+  dress(result.hostContext);
+  send({method: 'ui/notifications/initialized', params: {}});
+  new ResizeObserver(() => {
+    const box = document.body.getBoundingClientRect();
+    send({method: 'ui/notifications/size-changed', params: {width: Math.ceil(box.width), height: Math.ceil(box.height)}});
+  }).observe(document.body);
+});
+</script>
+</body>
+</html>

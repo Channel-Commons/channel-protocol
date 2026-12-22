@@ -60,6 +60,16 @@ The code in the reply is valid for one minute, so return to the app soon after y
 
 Anyone who can use the app's files on that server can use its token, within the app's limits: never to let people in or register services. `./channel app list` shows it, and `./channel app remove ID` ends it at once.
 
+## Show controls in the app
+
+Some AI apps can show a page of controls beside a result. It is an experiment, off unless you name a service in `network.json`:
+
+```json
+"views": ["cinema"]
+```
+
+[Views in AI apps](../README.md#views-in-ai-apps) says which apps show it, which services it is safe to name and what it changes.
+
 ## Check and remove
 
 ```sh
