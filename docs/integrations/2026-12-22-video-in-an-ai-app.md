@@ -27,7 +27,7 @@ The draft says that a root [must not carry the content of another service's chan
 | Buttons reach the service as the person's app | Pass: Play, Pause, Play, Stop | Pass: Play, Pause, Stop and two seeks, over five runs. The service's position moved with the seeks |
 | Picture | **Fail.** The app's rules for pages refuse `blob:` media (`media-src`) | Pass. The person saw it moving |
 | Sound, after the person pressed Sound on | Not checked | Pass. The person heard the tone |
-| Video through the app | Stopped by the page after 2 parts | 15 parts in 14 seconds, 2.2 MB, none refused, no gap over 1.6 seconds. Later runs were as steady |
+| Video through the app | Stopped by the page after 2 parts | One part a second in all five runs, none refused, no gap over 1.1 seconds. The first run was 15 parts, 2.2 MB |
 | Video kept from the model | Not checked | Pass. The model listed the network's tools without `next_part`, and the conversation's record does not contain it |
 
 The second page takes the fragments apart itself, decodes them with WebCodecs, draws on a canvas and plays sound with Web Audio. It loads nothing, so `media-src` does not apply. The picture was about two seconds behind the position that the page showed.
@@ -36,7 +36,7 @@ The second page was first run in Chrome, in a frame that allowed no media and no
 
 ## Limits and next action
 
-- One app, one version, one person, five short runs, the longest about half a minute. Not checked in the app: how fast the picture follows a seek, long play, sound in step with the picture, several viewers, a slow connection.
+- One app, one version, one person, five short runs, the longest 54 seconds. Not checked in the app: how fast the picture follows a seek, long play, sound in step with the picture, several viewers, a slow connection.
 - The app may change its rules for pages at any time. It publishes none that promise a page can decode video.
 - An app that ignores `visibility`, or a network without `views`, still lists `next_part` to the model.
 - Not seen: OpenCode's desktop app and Claude desktop. The page needs an H.264 decoder in the app.
