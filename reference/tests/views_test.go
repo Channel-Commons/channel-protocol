@@ -1,15 +1,15 @@
 package tests
 
-// Views are not part of the draft, so their cases are not in spec/conformance.
-
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Channel-Commons/channel-protocol/reference/client"
 	"github.com/Channel-Commons/channel-protocol/reference/media"
@@ -17,7 +17,7 @@ import (
 	"github.com/Channel-Commons/channel-protocol/reference/service"
 )
 
-const prefixTag = `<meta name="channel-tool-prefix" content="">`
+const prefixTag = `<meta name="channel-tool-prefix" content="">` // as the draft writes it
 
 type uiMeta struct {
 	ResourceURI string   `json:"resourceUri"`
@@ -34,8 +34,11 @@ type mcpAnswer struct {
 			} `json:"_meta"`
 		}
 		Resources []struct{ URI, MimeType string }
-		Contents  []struct{ URI, MimeType, Text string }
-		Content   []struct{ Text string }
+		Contents  []struct {
+			URI, MimeType, Text string
+			Meta                struct{ UI map[string]any } `json:"_meta"`
+		}
+		Content []struct{ Text string }
 		// StructuredContent is what a tool answered.
 		StructuredContent json.RawMessage
 	}
@@ -85,7 +88,7 @@ func board() service.Config {
 		func(context.Context, protocol.Empty) (map[string]int, error) {
 			return map[string]int{"answers": 0}, nil
 		})}
-	cfg.Views = []service.View{{Name: "board", Description: "a board", HTML: "<!doctype html><title>Board</title>",
+	cfg.Views = []service.View{{Name: "board", Description: "a board", HTML: "<!doctype html><title>Board</title>" + prefixTag,
 		Operations: []string{"count"}, Shows: []string{"count"}}}
 	return cfg
 }
@@ -111,7 +114,7 @@ func (w *world) marks(tools map[string]*uiMeta, want map[string]*uiMeta) {
 }
 
 func TestViews(t *testing.T) {
-	each(t, "a service offers its player", func(w *world) {
+	each(t, "VIE-1 VIE-2 a service offers its player", func(w *world) {
 		if !w.mcp {
 			return
 		}
@@ -119,9 +122,7 @@ func TestViews(t *testing.T) {
 		page := w.send("GET", s.URL+"/v1/views/player", nil, "")
 		same(w, "page", []any{page.status, page.header.Get("Content-Type"), page.header.Get("Content-Security-Policy")},
 			[]any{200, "text/html; charset=utf-8", "sandbox"})
-		if !strings.Contains(page.body, prefixTag) {
-			w.t.Error("the page has no place for a prefix")
-		}
+		same(w, "places for a prefix", strings.Count(page.body, prefixTag), 1)
 		var list protocol.ViewList
 		if err := json.Unmarshal([]byte(w.send("GET", s.URL+"/v1/views", nil, "").body), &list); err != nil {
 			w.t.Fatal(err)
@@ -139,7 +140,7 @@ func TestViews(t *testing.T) {
 		}
 	})
 
-	each(t, "a network offers the views that it lists", func(w *world) {
+	each(t, "VIE-3 a network offers the views that it lists", func(w *world) {
 		if !w.mcp {
 			return
 		}
@@ -149,7 +150,7 @@ func TestViews(t *testing.T) {
 		// A page that an app still shows gains nothing while no view is offered.
 		w.marks(w.marked(w.rootURL, token), map[string]*uiMeta{"search": forModel, "call_service": forModel})
 
-		w.serve(theater(w.t, 0))
+		_, s := w.serve(theater(w.t, 0))
 		w.serve(board())
 		w.marks(w.marked(w.rootURL, token), map[string]*uiMeta{
 			"theater__player_status": shows("ui://theater/player"), "theater__play": forBoth, "theater__seek": forBoth, "theater__next_part": forPage,
@@ -160,15 +161,21 @@ func TestViews(t *testing.T) {
 			w.t.Errorf("listed %+v", listed)
 		}
 		read := w.ask(w.rootURL, token, "resources/read", map[string]any{"uri": "ui://theater/player"}).Result.Contents
-		if len(read) != 1 || !strings.Contains(read[0].Text, `<meta name="channel-tool-prefix" content="theater__">`) {
+		page := w.send("GET", s.URL+"/v1/views/player", nil, "").body
+		if len(read) != 1 || read[0].Text != strings.Replace(page, prefixTag, `<meta name="channel-tool-prefix" content="theater__">`, 1) {
 			w.t.Errorf("read %d contents", len(read))
+		}
+		for _, name := range []string{"csp", "permissions", "domain"} {
+			if got, ok := read[0].Meta.UI[name]; ok {
+				w.t.Errorf("the page has %s %v", name, got)
+			}
 		}
 		if a := w.ask(w.rootURL, token, "resources/read", map[string]any{"uri": "ui://helpdesk/board"}); a.Error == nil {
 			w.t.Error("an unlisted view was read")
 		}
 	})
 
-	each(t, "without the list, a network says nothing about views", func(w *world) {
+	each(t, "VIE-5 without the list, a network says nothing about views", func(w *world) {
 		if !w.mcp {
 			return
 		}
@@ -184,12 +191,17 @@ func TestViews(t *testing.T) {
 
 	t.Run("a view that could not be shown is refused", func(t *testing.T) {
 		for what, view := range map[string]service.View{
-			"unknown operation": {Name: "board", HTML: "x", Operations: []string{"missing"}},
-			"no page":           {Name: "board"},
-			"too large":         {Name: "board", HTML: strings.Repeat("x", 256<<10+1)},
-			"a name":            {Name: "Board!", HTML: "x"},
-			"not its own":       {Name: "board", HTML: "x", PageOnly: []string{"count"}},
-			"shown and hidden":  {Name: "board", HTML: "x", Operations: []string{"count"}, Shows: []string{"count"}, PageOnly: []string{"count"}},
+			"unknown operation": {Name: "board", HTML: prefixTag, Description: "x", Operations: []string{"missing"}},
+			"no page":           {Name: "board", Description: "x"},
+			"too large":         {Name: "board", HTML: strings.Repeat("x", 256<<10+1), Description: "x"},
+			"a name":            {Name: "Board!", HTML: "x", Description: "x"},
+			"no description":    {Name: "board", HTML: "x"},
+			"long description":  {Name: "board", HTML: "x", Description: strings.Repeat("x", 201)},
+			"standard":          {Name: "board", HTML: prefixTag, Description: "x", Operations: []string{"decide_access"}},
+			"no prefix":         {Name: "board", HTML: "x", Description: "x", Operations: []string{"count"}},
+			"two prefixes":      {Name: "board", HTML: prefixTag + prefixTag, Description: "x", Operations: []string{"count"}},
+			"not its own":       {Name: "board", HTML: "x", Description: "x", PageOnly: []string{"count"}},
+			"shown and hidden":  {Name: "board", HTML: prefixTag, Description: "x", Operations: []string{"count"}, Shows: []string{"count"}, PageOnly: []string{"count"}},
 		} {
 			cfg := board()
 			cfg.Views = []service.View{view}
@@ -198,6 +210,193 @@ func TestViews(t *testing.T) {
 				t.Errorf("%s was accepted", what)
 			}
 		}
+		shown := service.View{Name: "a", HTML: "x", Description: "x", Shows: []string{"count"}}
+		hidden := service.View{Name: "b", HTML: prefixTag, Description: "x", Operations: []string{"count"}, PageOnly: []string{"count"}}
+		for _, views := range [][]service.View{{shown, hidden}, {hidden, shown}} {
+			cfg := board()
+			cfg.Views = views
+			cfg.Network, cfg.URL, cfg.Dir, cfg.HTTP, cfg.Log = "http://127.0.0.1:1", "http://127.0.0.1:2", t.TempDir(), &http.Client{}, quiet()
+			if _, err := service.New(cfg); err == nil {
+				t.Errorf("%s then %s: an operation is both shown and kept for a page", views[0].Name, views[1].Name)
+			}
+		}
+	})
+}
+
+// A network trusts nothing that a service says about its views.
+func TestViewRules(t *testing.T) {
+	each(t, "VIE-4 a service that goes away", func(w *world) {
+		if !w.mcp {
+			return
+		}
+		w.stale, w.views = time.Second, []string{"theater"}
+		w.startRoot()
+		r, _ := w.serve(theater(w.t, 0))
+		token := w.token(testNetwork)
+		if w.marked(w.rootURL, token)["theater__play"] == nil {
+			w.t.Fatal("the view was not offered")
+		}
+		r.stop()
+		var left map[string]*uiMeta
+		w.until("the view is gone", func() bool {
+			left = w.marked(w.rootURL, token)
+			_, still := left["theater__play"]
+			return !still
+		})
+		for name, ui := range left {
+			w.marks(map[string]*uiMeta{name: ui}, map[string]*uiMeta{name: forModel})
+		}
+		same(w, "views", len(w.ask(w.rootURL, token, "resources/list", nil).Result.Resources), 0)
+	})
+
+	each(t, "VIE-6 a page's call has the rights of the person", func(w *world) {
+		if !w.mcp {
+			return
+		}
+		w.views = []string{"theater"}
+		w.known()
+		_, s := w.serve(theater(w.t, 0))
+		w.grant(s, "ben", "/film", protocol.Read)
+		app := func(who string) string {
+			w.device.Store(who)
+			defer w.device.Store("ana")
+			return w.redeem(w.code1(w.rootURL+"/mcp"), nil).Access
+		}
+		ana, ben := app("ana"), app("ben")
+		w.code("ana plays", w.via(w.rootURL, ana, "theater__play", map[string]any{"video": "Red.mp4"}, nil), "")
+		w.code("ben stops", w.via(w.rootURL, ben, "theater__stop", nil, nil), protocol.AccessDenied)
+		var now media.Status
+		w.code("ben looks", w.via(w.rootURL, ben, "theater__player_status", nil, &now), "")
+		same(w, "the film", now.Mode, media.Playing)
+	})
+
+	each(t, "VIE-7 VIE-8 mistakes", func(w *world) {
+		if !w.mcp {
+			return
+		}
+		w.serve(theater(w.t, 0))
+		own := func(name string) string {
+			return `{"name":"` + name + `","description":"d","method":"POST","path":"/v1/operations/` + name + `","right":"read","channel":"/answers","input":{"type":"object"}}`
+		}
+		view := func(name, description, operations, shows, only string) string {
+			return fmt.Sprintf(`{"name":%q,"description":%q,"operations":[%s],"shows":[%s],"page_only":[%s]}`, name, description, operations, shows, only)
+		}
+		good := "<!doctype html>" + prefixTag
+		r, bad := w.serve(text())
+		r.stop()
+		r.server.set(http.HandlerFunc(func(rw http.ResponseWriter, q *http.Request) {
+			html := func(page string) {
+				rw.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = rw.Write([]byte(page))
+			}
+			switch q.URL.Path {
+			case "/.well-known/channel":
+				rw.Header().Set("Content-Type", "application/json")
+				_, _ = rw.Write([]byte(`{"operations":[` + own("count") + "," + own("clear") + "," + own("part") + `]}`))
+			case "/v1/views":
+				rw.Header().Set("Content-Type", "application/json")
+				_, _ = rw.Write([]byte(`{"views":[` + strings.Join([]string{
+					view("Bad!", "d", "", "", ""), view("long", strings.Repeat("d", 201), "", "", ""), view("silent", "", "", "", ""),
+					view("moved", "d", "", "", ""), view("plain", "d", "", "", ""), view("huge", "d", "", "", ""), view("gone", "d", "", "", ""),
+					view("latin", "d", "", "", ""), view("bare", "d", `"count"`, "", ""), view("twice", "d", `"count"`, "", ""),
+					view("good", "a board", `"count","part","decide_access","missing"`, `"count","connect"`, `"part","count","clear"`),
+					view("good", "again", `"clear"`, "", ""), view("other", "another board", `"count","part"`, `"count","clear"`, `"count"`),
+				}, ",") + `]}`))
+			case "/v1/views/moved":
+				http.Redirect(rw, q, "/v1/views/good", http.StatusFound)
+			case "/v1/views/plain":
+				rw.Header().Set("Content-Type", "text/plain")
+				_, _ = rw.Write([]byte(good))
+			case "/v1/views/huge":
+				html(strings.Repeat("x", 5<<20))
+			case "/v1/views/gone":
+				rw.WriteHeader(http.StatusNotFound)
+			case "/v1/views/latin":
+				html("<!doctype html>\xe9")
+			case "/v1/views/bare":
+				html("<!doctype html>")
+			case "/v1/views/twice":
+				html(prefixTag + prefixTag)
+			case "/v1/operations/count":
+				rw.Header().Set("Content-Type", "application/json")
+				_, _ = rw.Write([]byte(`{"answers":7}`))
+			default:
+				html(good)
+			}
+		}))
+		w.views = []string{bad.Name, "theater"}
+		w.startRoot() // forgets what it heard from the honest one
+		token, prefix := w.token(testNetwork), bad.Name+"__"
+		var listed []string
+		for _, r := range w.ask(w.rootURL, token, "resources/list", nil).Result.Resources {
+			listed = append(listed, r.URI)
+		}
+		slices.Sort(listed)
+		same(w, "views", listed, []string{"ui://helpdesk/good", "ui://helpdesk/other", "ui://theater/player"})
+		w.marks(w.marked(w.rootURL, token), map[string]*uiMeta{
+			prefix + "count": shows("ui://helpdesk/good"), prefix + "part": forPage,
+			prefix + "clear": {ResourceURI: "ui://helpdesk/other", Visibility: []string{"model"}},
+			"connect":        forModel, "call_service": forModel, "theater__play": forBoth})
+		var out map[string]int
+		w.code("its operations", w.via(w.rootURL, token, prefix+"count", nil, &out), "")
+		same(w, "answers", out["answers"], 7)
+	})
+
+	each(t, "VIE-9 as much as every network takes", func(w *world) {
+		if !w.mcp {
+			return
+		}
+		cfg := board()
+		cfg.Views = nil
+		for i := range 4 {
+			page := "<!doctype html>" + prefixTag
+			cfg.Views = append(cfg.Views, service.View{Name: fmt.Sprintf("board_%d", i), Description: strings.Repeat("é", 200),
+				HTML: page + strings.Repeat("x", 262144-len(page)), Operations: []string{"count"}})
+		}
+		_, s := w.serve(cfg)
+		w.views = []string{s.Name}
+		w.startRoot()
+		token := w.token(testNetwork)
+		same(w, "views", len(w.ask(w.rootURL, token, "resources/list", nil).Result.Resources), 4)
+		for _, v := range cfg.Views {
+			got := w.ask(w.rootURL, token, "resources/read", map[string]any{"uri": "ui://" + s.Name + "/" + v.Name}).Result.Contents
+			if len(got) != 1 || got[0].Text != strings.Replace(v.HTML, prefixTag, `<meta name="channel-tool-prefix" content="helpdesk__">`, 1) {
+				w.t.Errorf("%s is not whole", v.Name)
+			}
+		}
+	})
+
+	each(t, "VIE-10 an operation for the page is an operation", func(w *world) {
+		cfg := theater(w.t, 0)
+		cfg.Channels[0].Access.Read = service.Ask
+		_, s := w.serve(cfg)
+		w.views = []string{s.Name}
+		w.startRoot()
+		ask := func(through bool) error {
+			if through {
+				return w.ben.Root(w.ctx, "call_service", protocol.CallRequest{Service: s.Name, Operation: "next_part"}, nil)
+			}
+			return w.ben.Do(w.ctx, s, "next_part", nil, nil)
+		}
+		for _, through := range []bool{false, true} {
+			w.code("without read", ask(through), protocol.AccessDenied)
+		}
+		w.grant(s, "ben", "/film", protocol.Read)
+		for _, through := range []bool{false, true} {
+			w.code("with read", ask(through), "")
+		}
+	})
+
+	each(t, "a list without names is a list", func(w *world) {
+		cfg := board()
+		cfg.Views = []service.View{{Name: "still", Description: "a picture", HTML: "<!doctype html>"}}
+		_, s := w.serve(cfg)
+		same(w, "list", strings.TrimSpace(w.send("GET", s.URL+"/v1/views", nil, "").body),
+			`{"views":[{"name":"still","description":"a picture","operations":[],"shows":[]}]}`)
+		cfg = text()
+		cfg.Name = "plain"
+		_, s = w.serve(cfg)
+		same(w, "no views", w.send("GET", s.URL+"/v1/views", nil, "").status, http.StatusNotFound)
 	})
 }
 

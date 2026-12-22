@@ -12,7 +12,7 @@
 
 | Question | Authoritative record | Current position |
 | --- | --- | --- |
-| Which problem and roles are in scope? | [Proposals](../proposals/README.md) | Nine proposals accepted, the latest on [what a network can see and carry](../proposals/network-content.md), and one on [views in AI apps](../proposals/views.md) in draft, with its open questions decided and acceptance pending. The example is a hypothesis |
+| Which problem and roles are in scope? | [Proposals](../proposals/README.md) | Nine proposals accepted, the latest on [what a network can see and carry](../proposals/network-content.md), and one on [views in AI apps](../proposals/views.md) in draft. Its rules are [written](../spec/draft/views.md) and wait for a decision. The example is a hypothesis |
 | Which rules apply? | [Specification area](../spec/README.md) | Unreleased draft, revision `draft-2026-12-21.3` |
 | Which version can a provider implement? | [Release history](../CHANGELOG.md) | None |
 | What works between providers? | [Integration evidence](integrations/README.md) | Five trials. An independent AI app controlled a film, and [showed a player's view with video](integrations/2026-12-22-video-in-an-ai-app.md). AI agents of this project wrote a client and a service from the draft alone |

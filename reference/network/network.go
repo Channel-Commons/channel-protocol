@@ -43,7 +43,7 @@ type Config struct {
 	Apps []string
 	// Views lists the services whose views the network offers to AI apps. A
 	// view is a page that can have the app call its service's tools, with the
-	// person's rights. Views are not part of the draft.
+	// person's rights.
 	Views      []string
 	RenewAgain time.Duration // how long a used renewal token still works, default 30 seconds
 }
