@@ -2,7 +2,7 @@
 
 - **Date and reviewer:** 2026-12-22, an AI agent of this project. A person used the app and pressed the buttons
 - **Result:** pass in the ChatGPT desktop app, on the second attempt, for picture, sound, Play, Pause, Stop and seek. The first attempt passed for Play, Pause and Stop only
-- **Protocol revision and source:** `draft-2026-12-21.3`, with views and two trial changes, `c3f1e99` and `83990fa`, which are not published
+- **Protocol revision and source:** `draft-2026-12-21.3`, with views and two trial changes, `c3f1e99` and `83990fa`, from the pull request that adds this record
 - **Proposals:** [views that an AI app shows](../../proposals/views.md) and, written after the trial, [what a network can see and carry](../../proposals/network-content.md). **This trial broke a rule of the draft on purpose**
 - **Participants:** the reference network root and service, which share their code; Codex in the ChatGPT desktop app 26.1215.61830, which is independent
 - **Environment:** network and service in containers on one server, the app on a Mac, all on one Tailscale network. The app signed in to the network as usual. One service with a generated ten-minute test pattern and tone, listed in the network's `views`
