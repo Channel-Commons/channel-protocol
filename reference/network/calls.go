@@ -26,12 +26,8 @@ const (
 	maxOffers  = 40               // operations of one service
 	maxAnswer  = 4 << 20          // bytes of one answer that the network passes on
 	maxSchema  = 16 << 10
-	maxViews   = 4         // views of one service
-	maxView    = 256 << 10 // bytes of one view's page
+	maxViews   = 4 // views of one service
 )
-
-// toolPrefix is where a view expects the prefix of its service's tools.
-const toolPrefix = `<meta name="channel-tool-prefix" content="">`
 
 // view is a page of a listed service, as the network last read it.
 type view struct {
@@ -132,24 +128,32 @@ func (n *Network) readViews(ctx context.Context, service, url string, ops []prot
 		return nil
 	}
 	var out []view
+	shown := map[string]bool{}
 	for _, v := range list.Views {
 		if len(out) == maxViews {
 			break
 		}
-		if !operationName.MatchString(v.Name) || protocol.CheckText("description", v.Description, 200, true) != nil ||
-			slices.ContainsFunc(out, func(other view) bool { return other.Name == v.Name }) {
+		if !operationName.MatchString(v.Name) || slices.ContainsFunc(out, func(other view) bool { return other.Name == v.Name }) {
+			n.cfg.Log.Warn("view left out, because it needs a name of its own", "service", service, "view", v.Name)
 			continue
 		}
-		v.Operations, v.Shows = slices.DeleteFunc(v.Operations, unknown), slices.DeleteFunc(v.Shows, unknown)
-		v.PageOnly = slices.DeleteFunc(v.PageOnly, func(name string) bool {
-			return !slices.Contains(v.Operations, name) || slices.Contains(v.Shows, name)
-		})
 		page, err := n.read(ctx, url+"/v1/views/"+v.Name, "text/html")
+		if err == nil {
+			err = v.Check(string(page))
+		}
 		if err != nil {
-			n.cfg.Log.Warn("view not read", "service", service, "view", v.Name, "error", err)
+			n.cfg.Log.Warn("view left out", "service", service, "view", v.Name, "error", err)
 			continue
+		}
+		v.Operations = slices.DeleteFunc(v.Operations, unknown)
+		v.Shows = slices.DeleteFunc(v.Shows, func(name string) bool { return unknown(name) || shown[name] })
+		for _, name := range v.Shows {
+			shown[name] = true
 		}
 		out = append(out, view{v, string(page)})
+	}
+	for i, v := range out {
+		out[i].PageOnly = slices.DeleteFunc(v.PageOnly, func(name string) bool { return !slices.Contains(v.Operations, name) || shown[name] })
 	}
 	return out
 }
@@ -168,8 +172,8 @@ func (n *Network) read(ctx context.Context, url, kind string) ([]byte, error) {
 	if is, _, _ := mime.ParseMediaType(got.Header.Get("Content-Type")); got.StatusCode != http.StatusOK || is != kind {
 		return nil, fmt.Errorf("the service answered %d with %q", got.StatusCode, is)
 	}
-	raw, err := io.ReadAll(io.LimitReader(got.Body, maxView+1))
-	if err == nil && (len(raw) > maxView || !utf8.Valid(raw)) {
+	raw, err := io.ReadAll(io.LimitReader(got.Body, protocol.MaxView+1))
+	if err == nil && (len(raw) > protocol.MaxView || !utf8.Valid(raw)) {
 		err = errors.New("the document is too large or is not text")
 	}
 	return raw, err
@@ -305,7 +309,7 @@ func (n *Network) tools(ctx context.Context, h http.Header, all []*rpc.Op) ([]*r
 		prefix := name + "__"
 		for _, v := range n.shown(name) {
 			page := &rpc.View{URI: "ui://" + name + "/" + v.Name, Name: prefix + v.Name, Description: v.Description,
-				HTML: strings.Replace(v.html, toolPrefix, `<meta name="channel-tool-prefix" content="`+prefix+`">`, 1)}
+				HTML: strings.Replace(v.html, protocol.ToolPrefix, `<meta name="channel-tool-prefix" content="`+prefix+`">`, 1)}
 			for _, name := range v.Shows {
 				page.Shows = append(page.Shows, prefix+name)
 			}

@@ -153,6 +153,36 @@ The network issues a new token for the cinema and forwards the call. The answer 
 
 **Failure.** An app acting for Ben, who can only watch, gets `access_denied`. An app acting for Ana that asks for `decide_access` gets `not_found` from `call_service`, and `access_denied` from the cinema.
 
+## Show a player in an AI app
+
+The cinema has one view. `GET https://cinema.example.net/v1/views` gives:
+
+```json
+{"views": [{"name": "player", "description": "controls for the player", "operations": ["player_status", "pause", "next_part"], "shows": ["player_status"], "page_only": ["next_part"]}]}
+```
+
+`GET https://cinema.example.net/v1/views/player` gives the page. It contains:
+
+```html
+<meta name="channel-tool-prefix" content="">
+```
+
+Ana runs the network and has chosen the cinema. An app that is signed in there lists these tools, among others.
+
+```json
+{"tools": [
+  {"name": "cinema__player_status", "_meta": {"ui": {"resourceUri": "ui://cinema/player", "visibility": ["model", "app"]}}},
+  {"name": "cinema__pause", "_meta": {"ui": {"visibility": ["model", "app"]}}},
+  {"name": "cinema__next_part", "_meta": {"ui": {"visibility": ["app"]}}},
+  {"name": "call_service", "_meta": {"ui": {"visibility": ["model"]}}}]}
+```
+
+1. Ben asks the app what is playing. It calls `cinema__player_status`, reads the resource `ui://cinema/player` and shows the page. The element now has `content="cinema__"`.
+2. The app gives the page the result, and the page shows the title and the position.
+3. Ben presses Pause. The page asks the app to call `cinema__pause`, and the root forwards the call.
+
+**Failure.** Ben can only watch, so step 3 is `access_denied`, as it would be without the page. If the page asks for `call_service`, the app refuses. The cinema's page is not offered at all on a network whose operator has not chosen the cinema.
+
 ## Malformed input and an unavailable service
 
 `{"channel": "/questions", "contnet": "typo"}` is `invalid_request` and names the unknown field. Nothing is written. If `helpdesk` has stopped, asking the root to forward an access request is `unavailable`. The service still appears in search, and turns `stale` after 90 seconds.

@@ -78,6 +78,8 @@ Through `call_service`, a client gives `service`, `operation` and an `input` obj
 
 A client SHOULD ask the person before calling an operation that is not `read_only`.
 
+A service can also offer [views](views.md): pages that AI apps show, with buttons that call these operations.
+
 ## Registration messages
 
 A participant writes a message to the root's `/` queue with `write_item`. The `content` is a JSON text.

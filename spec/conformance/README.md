@@ -129,3 +129,20 @@ Roles: network root and service. Rules: [identification](../draft/identity-and-a
 | SGN-8 | Renew, wait until a repeat is no longer accepted, then use the first renewal token again | The second attempt fails and ends the app's sign-in |
 | SGN-9 | Remove the app, then renew | Refused |
 | SGN-10 | Over MCP, the app lists the root's tools and calls each one that [it does not get](../draft/operations.md#what-an-app-gets-over-mcp). Then it calls `issue_token` over REST | None is listed. Each call fails like a call to an unknown tool. REST gives a token |
+
+## Views
+
+Roles: service and network root. Rules: [views](../draft/views.md), whose proposal is not accepted yet. Tools and resources are read over MCP in both runs. The service has a view whose page calls operations, and one of these is in `page_only`.
+
+| Case | Steps | Expected |
+| --- | --- | --- |
+| VIE-1 | Read the list and each page at the service, without a credential | The list follows the rules. Each page is HTML, has the header `Content-Security-Policy: sandbox` and holds the prefix element once |
+| VIE-2 | List tools and resources at the service's MCP endpoint, and read each resource | The pages are those of VIE-1. Every tool has the right `visibility`, and each operation in `shows` has the view's address |
+| VIE-3 | The operator chooses one of two services with views. Do the same at the root | Only its views are there. In the page only the prefix has changed, and it matches the names of the service's tools. No origin or permission is declared |
+| VIE-4 | Stop the chosen service until the root no longer offers its view | Every tool that remains is for the model only |
+| VIE-5 | The operator chooses no service | No view is offered, and no tool has a `resourceUri` |
+| VIE-6 | An app for `ana`, then one for `ben` who has only `read`, call a tool of the page that needs `write` | It works for `ana`. `access_denied` for `ben`, and nothing changes |
+| VIE-7 | A chosen service offers a good view among others that break one rule each. A list in the good view names `decide_access` and an unknown operation | Only the good view is offered. `decide_access` is not offered to pages. The service's operations work |
+| VIE-8 | Two views show the same operation | Its tool has the address of the first |
+| VIE-9 | A chosen service offers 4 views with pages of 262,144 bytes | All are offered, whole |
+| VIE-10 | Call the operation in `page_only` without the page, directly and through the root, with and without `read` | The same results and errors as for any other operation |
