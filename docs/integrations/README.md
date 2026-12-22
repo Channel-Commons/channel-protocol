@@ -4,7 +4,7 @@ No independent services or clients of this protocol have been tested together. A
 
 | Date | Trial | Result |
 | --- | --- | --- |
-| 2026-12-22 | [Video and controls inside an AI app](2026-12-22-video-in-an-ai-app.md) | Pass in the ChatGPT desktop app, for picture, Play and Stop. It broke a rule of the draft on purpose |
+| 2026-12-22 | [Video and controls inside an AI app](2026-12-22-video-in-an-ai-app.md) | Pass in the ChatGPT desktop app, for picture, Play, Pause and Stop. It broke a rule of the draft on purpose |
 | 2026-12-22 | [A player view in two AI apps](2026-12-22-player-view-in-ai-apps.md) | Inconclusive. The network passed with OpenCode and Codex; no shipped desktop app was seen showing the view |
 | 2026-12-21 | [A client and a service written from the draft alone](2026-12-21-two-programs-from-the-draft.md) | Pass, with gaps found in the draft. Both were written by AI agents of this project |
 | 2026-12-21 | [AI app controls a film through the network](2026-12-21-controlled-film-on-tailscale.md) | Pass with Codex and Claude Code, after two fixes |
