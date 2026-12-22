@@ -75,11 +75,11 @@ Then restart the network and start a new session in the app. The page appears wh
 | App | Shows the view |
 | --- | --- |
 | OpenCode desktop | Behind a switch: Settings, Experimental, MCP Apps, or `"experimental": {"mcp_apps": true}` in its configuration. OpenCode's web and terminal interfaces never do |
-| Codex in the ChatGPT desktop app | It asks for views. Not yet seen showing this one |
+| Codex in the ChatGPT desktop app | Yes, seen with version 26.1215 |
 | Claude desktop | Only through a local bridge program. None has been tried |
 | Claude Code and Codex in a terminal | No |
 
-[The trial](../docs/integrations/2026-12-22-player-view-in-ai-apps.md) says what was and was not seen.
+Two trials say what was and was not seen: [the controls](../docs/integrations/2026-12-22-player-view-in-ai-apps.md) and [video in the page](../docs/integrations/2026-12-22-video-in-an-ai-app.md).
 
 **Name only services that you trust to press each other's buttons.** A page can call, with your rights, every tool that any offered view declares, if the app keeps it to those. While `views` is set, apps also cannot call the root's operations that they are not shown, such as `issue_token`.
 

@@ -1,0 +1,43 @@
+# Video and controls inside an AI app
+
+- **Date and reviewer:** 2026-12-22, an AI agent of this project. A person used the app and pressed the buttons
+- **Result:** pass in the ChatGPT desktop app, on the second attempt, for picture, Play and Stop. Controls passed on the first. Sound was not tried there
+- **Protocol revision and source:** `draft-2026-12-21.3`, with views and two trial changes, `c3f1e99` and `83990fa`, which are not published
+- **Proposal:** [views that an AI app shows](../../proposals/views.md), a draft. **Video in a view is outside that proposal, and this trial broke a rule of the draft on purpose**
+- **Participants:** the reference network root and service, which share their code; Codex in the ChatGPT desktop app 26.1215.61830, which is independent
+- **Environment:** network and service in containers on one server, the app on a Mac, all on one Tailscale network. The app signed in to the network as usual. One service with a generated ten-minute test pattern and tone, listed in the network's `views`
+- **Earlier result:** [a player view in two AI apps](2026-12-22-player-view-in-ai-apps.md), where no shipped desktop app had been seen showing the view
+
+## The rule it broke
+
+The draft says that a root [must not carry the content of another service's channels](../../spec/draft/operations.md#network-root). Here the video passed through the root. The page asked the app to call an operation, `next_part`, about once a second. The app sent the call to the network, and the network passed it to the service. Each answer held about a second of picture and sound as text. The page had no credential and no connection of its own.
+
+## Reproduce
+
+1. Run a network with a service that has a player, and name the service in `views`.
+2. Give the service an operation that returns the newest second of its channel, for the page only (`"visibility": ["app"]`).
+3. In a new conversation, ask the app to call the service's `player_status`.
+4. Press Play, wait, and press Stop.
+
+## Observations
+
+| Check | First page, a `<video>` element | Second page, decoded by the page |
+| --- | --- | --- |
+| The app draws the page | Pass | Pass |
+| Buttons reach the service as the person's app | Pass: Play, Pause, Play, Stop | Pass: Play, Stop |
+| Picture | **Fail.** The app's rules for pages refuse `blob:` media (`media-src`) | Pass. The person saw it moving |
+| Video through the app | Stopped by the page after 2 parts | 15 parts in 14 seconds, 2.2 MB, none refused, no gap over 1.6 seconds |
+| Video kept from the model | Not checked | Pass. The model listed the network's tools without `next_part`, and the conversation's record does not contain it |
+
+The second page takes the fragments apart itself, decodes them with WebCodecs, draws on a canvas and plays sound with Web Audio. It loads nothing, so `media-src` does not apply. The picture was about two seconds behind the position that the page showed.
+
+The second page was first run in Chrome, in a frame that allowed no media and no connections. There it drew 30 frames a second without a stall. Play, Pause, Stop, seek and sound worked, and the tone had no gaps.
+
+## Limits and next action
+
+- One app, one version, one person, one short run. Not tried in the app: sound, Pause and seek in the second page, long play, several viewers, a slow connection.
+- The app may change its rules for pages at any time. It publishes none that promise a page can decode video.
+- An app that ignores `visibility`, or a network without `views`, still lists `next_part` to the model.
+- Not seen: OpenCode's desktop app and Claude desktop. The page needs an H.264 decoder in the app.
+
+Next: the founding maintainer decides whether a root may carry a channel's content to a page. If not, a page can still control a channel, and people watch elsewhere.

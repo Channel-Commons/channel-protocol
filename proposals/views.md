@@ -46,7 +46,7 @@ A service's description of its view is added to the tool's description, which th
 
 ## Evidence
 
-`reference/tests/views_test.go` checks the offer, the list, the guard and the refusals. In [a trial with two AI apps' programs](../docs/integrations/2026-12-22-player-view-in-ai-apps.md), a player view listed, played, paused, sought and stopped a film from OpenCode's view frame. No shipped desktop app has yet been seen showing it. A service whose controls need more than one page and tool calls would argue for a richer description.
+`reference/tests/views_test.go` checks the offer, the list, the guard and the refusals. In [a trial with two AI apps' programs](../docs/integrations/2026-12-22-player-view-in-ai-apps.md), a player view listed, played, paused, sought and stopped a film from OpenCode's view frame. In [a second trial](../docs/integrations/2026-12-22-video-in-an-ai-app.md), the ChatGPT desktop app showed the page on a Tailscale network, and its buttons played, paused and stopped the video. That trial also sent the video through the network root, which the draft forbids and this proposal does not ask for. A service whose controls need more than one page and tool calls would argue for a richer description.
 
 ## Review
 
@@ -57,5 +57,6 @@ The founding maintainer asked on 2026-12-22 for views through the network, and i
 ## Follow-up
 
 - [Trial with OpenCode and Codex](../docs/integrations/2026-12-22-player-view-in-ai-apps.md)
+- [Trial in the ChatGPT desktop app, with video](../docs/integrations/2026-12-22-video-in-an-ai-app.md)
 - [How to turn views on](../reference/README.md#views-in-ai-apps)
 - If accepted: the draft, its examples and conformance cases
