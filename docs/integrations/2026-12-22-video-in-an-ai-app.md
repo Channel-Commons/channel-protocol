@@ -3,7 +3,7 @@
 - **Date and reviewer:** 2026-12-22, an AI agent of this project. A person used the app and pressed the buttons
 - **Result:** pass in the ChatGPT desktop app, on the second attempt, for picture, sound, Play, Pause, Stop and seek. The first attempt passed for Play, Pause and Stop only
 - **Protocol revision and source:** `draft-2026-12-21.3`, with views and two trial changes, `c3f1e99` and `83990fa`, which are not published
-- **Proposal:** [views that an AI app shows](../../proposals/views.md), a draft. **Video in a view is outside that proposal, and this trial broke a rule of the draft on purpose**
+- **Proposals:** [views that an AI app shows](../../proposals/views.md) and, written after the trial, [channel content in a view](../../proposals/view-content.md). Both are drafts. **This trial broke a rule of the draft on purpose**
 - **Participants:** the reference network root and service, which share their code; Codex in the ChatGPT desktop app 26.1215.61830, which is independent
 - **Environment:** network and service in containers on one server, the app on a Mac, all on one Tailscale network. The app signed in to the network as usual. One service with a generated ten-minute test pattern and tone, listed in the network's `views`
 - **Earlier result:** [a player view in two AI apps](2026-12-22-player-view-in-ai-apps.md), where no shipped desktop app had been seen showing the view
@@ -27,12 +27,31 @@ The draft says that a root [must not carry the content of another service's chan
 | Buttons reach the service as the person's app | Pass: Play, Pause, Play, Stop | Pass: Play, Pause, Stop and two seeks, over five runs. The service's position moved with the seeks |
 | Picture | **Fail.** The app's rules for pages refuse `blob:` media (`media-src`) | Pass. The person saw it moving |
 | Sound, after the person pressed Sound on | Not checked | Pass. The person heard the tone |
-| Video through the app | Stopped by the page after 2 parts | One part a second in all five runs, none refused, no gap over 1.1 seconds. The first run was 15 parts, 2.2 MB |
+| Video through the app | Stopped by the page after 2 parts | One part a second in all five runs, none refused, no gap over 1.1 seconds. The first run was 15 parts, 2.2 MB from the service to the network |
 | Video kept from the model | Not checked | Pass. The model listed the network's tools without `next_part`, and the conversation's record does not contain it |
 
 The second page takes the fragments apart itself, decodes them with WebCodecs, draws on a canvas and plays sound with Web Audio. It loads nothing, so `media-src` does not apply. The picture was about two seconds behind the position that the page showed.
 
 The second page was first run in Chrome, in a frame that allowed no media and no connections. There it drew 30 frames a second without a stall. Play, Pause, Stop, seek and sound worked, and the tone had no gaps.
+
+## What it cost
+
+Measured the same day with a program that asked as the page does.
+
+**For the root.** The network ran in a container on a server with 12 threads, reached through Tailscale over the internet. The video was the test pattern, about 112 KB a second. That is easy to compress: the television on the same network sends 308 to 650 KB a second.
+
+| Viewers | Sent by the root | Processor | Memory | Longest wait for a part | Middle time of a status request |
+| --- | --- | --- | --- | --- | --- |
+| None | | 0.1% of a core | 50 MB | | 73 ms |
+| 1 | 0.40 MB/s | 6.5% | 50 MB | 1.0 s | 71 ms |
+| 4 | 1.51 MB/s | 24% | 59 MB | 1.6 s | 97 ms |
+| 8 | 2.68 MB/s | 41% | 78 MB | 4.2 s | 173 ms |
+
+- **Each second of video left the root as about 310 KB, nearly three times its size.** Results are text, which adds a third, and an MCP answer held the same data twice.
+- At that rate, one viewer of the television would take roughly 13 to 30% of a core and 0.9 to 1.8 MB a second. This is an estimate, not a measurement.
+- With eight viewers the picture would have stopped, because the page keeps about two seconds in hand. The connection was probably the limit. On one computer, without Tailscale, eight viewers of a heavier video took 19 MB a second and 18% of a core, and waited at most 1.1 seconds.
+
+**For the person's computer.** In Chrome on an Apple M5 laptop, with everything local, the page used 16% of a core for the test pattern and 11% for a video of about 650 KB a second. It drew 29 to 30 pictures a second and never waited. The app itself was not measured.
 
 ## Limits and next action
 
@@ -41,4 +60,6 @@ The second page was first run in Chrome, in a frame that allowed no media and no
 - An app that ignores `visibility`, or a network without `views`, still lists `next_part` to the model.
 - Not seen: OpenCode's desktop app and Claude desktop. The page needs an H.264 decoder in the app.
 
-Next: the founding maintainer decides whether a root may carry a channel's content to a page. If not, a page can still control a channel, and people watch elsewhere.
+- One owner had the network, the service and the app, so nothing here tests whether a root may see another owner's content.
+
+Next: the founding maintainer reviews [channel content in a view](../../proposals/view-content.md). If the rule stays, a page can still control a channel, and people watch elsewhere.
