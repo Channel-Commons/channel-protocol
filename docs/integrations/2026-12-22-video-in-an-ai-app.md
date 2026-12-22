@@ -1,7 +1,7 @@
 # Video and controls inside an AI app
 
 - **Date and reviewer:** 2026-12-22, an AI agent of this project. A person used the app and pressed the buttons
-- **Result:** pass in the ChatGPT desktop app, on the second attempt, for picture, Play, Pause and Stop. Controls passed on the first. Sound was not tried there
+- **Result:** pass in the ChatGPT desktop app, on the second attempt, for picture, sound, Play, Pause and Stop. Controls passed on the first
 - **Protocol revision and source:** `draft-2026-12-21.3`, with views and two trial changes, `c3f1e99` and `83990fa`, which are not published
 - **Proposal:** [views that an AI app shows](../../proposals/views.md), a draft. **Video in a view is outside that proposal, and this trial broke a rule of the draft on purpose**
 - **Participants:** the reference network root and service, which share their code; Codex in the ChatGPT desktop app 26.1215.61830, which is independent
@@ -26,6 +26,7 @@ The draft says that a root [must not carry the content of another service's chan
 | The app draws the page | Pass | Pass |
 | Buttons reach the service as the person's app | Pass: Play, Pause, Play, Stop | Pass: Play, Stop, then in a second run Play, Pause, Play, Stop |
 | Picture | **Fail.** The app's rules for pages refuse `blob:` media (`media-src`) | Pass. The person saw it moving |
+| Sound, after the person pressed Sound on | Not checked | Pass. The person heard the tone |
 | Video through the app | Stopped by the page after 2 parts | 15 parts in 14 seconds, 2.2 MB, none refused, no gap over 1.6 seconds. The second run, of ten seconds, was as steady |
 | Video kept from the model | Not checked | Pass. The model listed the network's tools without `next_part`, and the conversation's record does not contain it |
 
@@ -35,7 +36,7 @@ The second page was first run in Chrome, in a frame that allowed no media and no
 
 ## Limits and next action
 
-- One app, one version, one person, two short runs. Not shown in the app: sound, seek, long play, several viewers, a slow connection.
+- One app, one version, one person, two short runs. Not shown in the app: seek, long play, sound in step with the picture, several viewers, a slow connection.
 - The app may change its rules for pages at any time. It publishes none that promise a page can decode video.
 - An app that ignores `visibility`, or a network without `views`, still lists `next_part` to the model.
 - Not seen: OpenCode's desktop app and Claude desktop. The page needs an H.264 decoder in the app.
