@@ -3,6 +3,7 @@ package tests
 // Views are not part of the draft, so these cases are not in spec/conformance.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Channel-Commons/channel-protocol/reference/client"
+	"github.com/Channel-Commons/channel-protocol/reference/media"
 	"github.com/Channel-Commons/channel-protocol/reference/protocol"
 	"github.com/Channel-Commons/channel-protocol/reference/service"
 )
@@ -87,6 +90,7 @@ func board() service.Config {
 var (
 	forModel = &uiMeta{Visibility: []string{"model"}}
 	forBoth  = &uiMeta{Visibility: []string{"model", "app"}}
+	forPage  = &uiMeta{Visibility: []string{"app"}}
 )
 
 func shows(uri string) *uiMeta {
@@ -120,11 +124,12 @@ func TestViews(t *testing.T) {
 			w.t.Fatal(err)
 		}
 		same(w, "views", list.Views, []protocol.View{{Name: "player", Description: "controls for the player",
-			Operations: []string{"list_videos", "player_status", "play", "pause", "seek", "stop"}, Shows: []string{"player_status"}}})
+			Operations: []string{"list_videos", "player_status", "play", "pause", "seek", "stop", "next_part"},
+			PageOnly:   []string{"next_part"}, Shows: []string{"player_status"}}})
 
 		token := w.token(s.Address)
 		w.marks(w.marked(s.URL, token), map[string]*uiMeta{"player_status": shows("ui://theater/player"),
-			"play": forBoth, "list_videos": forBoth, "decide_access": forModel, "publish": forModel})
+			"play": forBoth, "list_videos": forBoth, "next_part": forPage, "decide_access": forModel, "publish": forModel})
 		read := w.ask(s.URL, token, "resources/read", map[string]any{"uri": "ui://theater/player"}).Result.Contents
 		if len(read) != 1 || read[0].MimeType != "text/html;profile=mcp-app" || read[0].Text != page.body {
 			w.t.Errorf("read %d contents", len(read))
@@ -144,7 +149,7 @@ func TestViews(t *testing.T) {
 		w.serve(theater(w.t, 0))
 		w.serve(board())
 		w.marks(w.marked(w.rootURL, token), map[string]*uiMeta{
-			"theater__player_status": shows("ui://theater/player"), "theater__play": forBoth, "theater__seek": forBoth,
+			"theater__player_status": shows("ui://theater/player"), "theater__play": forBoth, "theater__seek": forBoth, "theater__next_part": forPage,
 			"helpdesk__count": forModel, "search": forModel, "call_service": forModel, "request_access": forModel,
 			"issue_token": forModel, "connect": forModel})
 		listed := w.ask(w.rootURL, token, "resources/list", nil).Result.Resources
@@ -201,6 +206,8 @@ func TestViews(t *testing.T) {
 			"no page":           {Name: "board"},
 			"too large":         {Name: "board", HTML: strings.Repeat("x", 256<<10+1)},
 			"a name":            {Name: "Board!", HTML: "x"},
+			"not its own":       {Name: "board", HTML: "x", PageOnly: []string{"count"}},
+			"shown and hidden":  {Name: "board", HTML: "x", Operations: []string{"count"}, Shows: []string{"count"}, PageOnly: []string{"count"}},
 		} {
 			cfg := board()
 			cfg.Views = []service.View{view}
@@ -208,6 +215,58 @@ func TestViews(t *testing.T) {
 			if _, err := service.New(cfg); err == nil {
 				t.Errorf("%s was accepted", what)
 			}
+		}
+	})
+}
+
+type part struct {
+	Status   media.Status
+	Timeline string
+	Last     int
+	Start    []byte
+	Parts    [][]byte
+}
+
+// A page gets the picture by asking for it, part after part.
+func TestNextPart(t *testing.T) {
+	each(t, "a page follows the picture", func(w *world) {
+		cfg := theater(w.t, 0)
+		cfg.Channels[0].Access.Read = service.Ask
+		_, s := w.serve(cfg)
+		next := func(c *client.Client, in map[string]any) (out part, err error) {
+			err = c.Root(w.ctx, "call_service", protocol.CallRequest{Service: s.Name, Operation: "next_part", Input: in}, &out)
+			return
+		}
+		_, err := next(w.ben, map[string]any{})
+		w.code("without read", err, protocol.AccessDenied)
+
+		got, err := next(w.ana, map[string]any{})
+		w.code("before a video is chosen", err, "")
+		if got.Status.Mode != media.Stopped || len(got.Parts) != 0 {
+			w.t.Errorf("before a video is chosen: %s, %d parts", got.Status.Mode, len(got.Parts))
+		}
+
+		w.must(s, "play", map[string]any{"video": "Red.mp4"})
+		got, err = next(w.ana, map[string]any{})
+		w.code("the beginning", err, "")
+		if got.Status.Mode != media.Playing || len(got.Parts) == 0 || got.Timeline == "" ||
+			!bytes.Contains(got.Start, []byte("avcC")) || !bytes.Contains(got.Start, []byte("mp4a")) || !bytes.HasPrefix(got.Parts[0][4:], []byte("moof")) {
+			w.t.Fatalf("the beginning: %s, %d parts, %d bytes of start", got.Status.Mode, len(got.Parts), len(got.Start))
+		}
+		more, err := next(w.ana, map[string]any{"timeline": got.Timeline, "last": got.Last})
+		w.code("what follows", err, "")
+		if more.Start != nil || more.Timeline != got.Timeline || len(more.Parts) == 0 || more.Last != got.Last+len(more.Parts) {
+			w.t.Errorf("what follows: %d parts, from %d to %d", len(more.Parts), got.Last, more.Last)
+		}
+
+		w.must(s, "stop", nil)
+		w.until("the picture stops", func() bool {
+			got, err := next(w.ana, map[string]any{"timeline": more.Timeline, "last": more.Last})
+			return err == nil && got.Status.Mode == media.Stopped && len(got.Parts) == 0
+		})
+		// Asking does not wake a channel that someone stopped.
+		if got, _ := next(w.ana, map[string]any{}); got.Status.State != protocol.Offline {
+			w.t.Errorf("after stop: %s", got.Status.State)
 		}
 	})
 }
