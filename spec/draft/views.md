@@ -1,6 +1,6 @@
 # Views
 
-Unreleased draft. See the [draft index](README.md) for status and conventions. **The [proposal](../../proposals/views.md) behind this page is not accepted yet.**
+Unreleased draft. See the [draft index](README.md) for status and conventions.
 
 A **view** is a page that a service offers, and that an AI app can show beside a result. For example, a player with buttons. The app shows it as [MCP Apps](https://github.com/modelcontextprotocol/ext-apps/blob/28501ce9f6db6f3adf170915ebdbb2dac6915da3/specification/2026-01-26/apps.mdx), version 2026-01-26, describes. This page says what a channel network adds to that.
 

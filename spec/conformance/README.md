@@ -132,7 +132,7 @@ Roles: network root and service. Rules: [identification](../draft/identity-and-a
 
 ## Views
 
-Roles: service and network root. Rules: [views](../draft/views.md), whose proposal is not accepted yet. Tools and resources are read over MCP in both runs. The service has a view whose page calls operations, and one of these is in `page_only`.
+Roles: service and network root. Rules: [views](../draft/views.md). Tools and resources are read over MCP in both runs. The service has a view whose page calls operations, and one of these is in `page_only`.
 
 | Case | Steps | Expected |
 | --- | --- | --- |
