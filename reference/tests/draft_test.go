@@ -40,6 +40,7 @@ var objects = []struct {
 	{"records.md", "Service", protocol.Service{}},
 	{"records.md", "Channel", protocol.Channel{}},
 	{"delivery.md", "Broadcast", protocol.Connection{}},
+	{"views.md", "View object", protocol.View{}},
 }
 
 func TestDraftNamesEveryField(t *testing.T) {

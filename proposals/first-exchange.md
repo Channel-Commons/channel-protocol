@@ -85,3 +85,4 @@ No objections recorded. Open question: is a queue the right shape for registrati
 - Related: [stream types](stream-types.md), [identity and access](identity-and-access.md), [delivery](delivery.md)
 - 2026-12-21, answer to the open question. Neal: a queue is the right shape, because a participant can both send to the network and pull back from the same place. The applicant has no address the network could call, and both the request and the reply survive a dropped connection
 - 2026-12-22: [what a network can see and carry](network-content.md), accepted, replaces the sentence that the network does not carry channel content
+- 2026-12-22: [views that an AI app shows](views.md), accepted, makes an exception to offering every operation through both REST and MCP

@@ -85,7 +85,7 @@ func Pass(info protocol.Operation, handle func(context.Context, *Caller, json.Ra
 }
 
 // View is a page that an AI app can show beside a tool's result, as MCP Apps
-// describes. Views are not part of the draft.
+// describes.
 type View struct {
 	URI, Name, Description, HTML string
 	Shows                        []string // tools whose results the page shows
@@ -255,13 +255,13 @@ func forViews(t *mcp.Tool, views []*View) {
 		if slices.Contains(v.Calls, t.Name) {
 			ui["visibility"] = []string{"model", "app"}
 		}
-		if slices.Contains(v.PageOnly, t.Name) {
-			ui["visibility"] = []string{"app"}
-		}
 		if slices.Contains(v.Shows, t.Name) {
 			ui["resourceUri"] = v.URI
 			t.Description += ". An app that shows views adds " + v.Description
 		}
+	}
+	if forPage(t.Name, views) {
+		ui["visibility"] = []string{"app"}
 	}
 	t.Meta = mcp.Meta{"ui": ui}
 }

@@ -1,6 +1,6 @@
 # MCP Apps: views, media and access for a channel network
 
-Reviewed 2026-12-22, and updated the same day after a first view was built. The rules come from the [MCP Apps draft specification](https://github.com/modelcontextprotocol/ext-apps/blob/28501ce9f6db6f3adf170915ebdbb2dac6915da3/specification/draft/apps.mdx) at that commit (SDK 2.2.0). The recommendations are research and nothing here is accepted. A [draft proposal](../../proposals/views.md) and trials of [the controls](../integrations/2026-12-22-player-view-in-ai-apps.md) and of [video in the page](../integrations/2026-12-22-video-in-an-ai-app.md) cover what was built.
+Reviewed 2026-12-22, and updated the same day after a first view was built. The rules come from the [MCP Apps draft specification](https://github.com/modelcontextprotocol/ext-apps/blob/28501ce9f6db6f3adf170915ebdbb2dac6915da3/specification/draft/apps.mdx) at that commit (SDK 2.2.0). The recommendations are research. What was decided is in the accepted proposal [views that an AI app shows](../../proposals/views.md). Trials of [the controls](../integrations/2026-12-22-player-view-in-ai-apps.md) and of [video in the page](../integrations/2026-12-22-video-in-an-ai-app.md) cover what was built.
 
 ## Short answers
 
@@ -40,9 +40,9 @@ The [official list of clients](https://modelcontextprotocol.io/extensions/client
 
 ## How it fits the network
 
-A service's view travels much as its operations do. The [draft proposal](../../proposals/views.md) has the rules, and `reference/` follows them.
+A service's view travels much as its operations do. The unreleased draft has [the rules](../../spec/draft/views.md), and `reference/` follows them.
 
-1. A service lists views at `GET /v1/views` and serves each page. They are not in `describe`, whose fields the draft names. The page holds no data.
+1. A service lists views at `GET /v1/views` and serves each page. They are not in `describe`, because only a network that offers views needs them. The page holds no data.
 2. A network reads the views of the services its operator lists, limits their size, and offers each as `ui://SERVICE/VIEW`, with `_meta.ui.resourceUri` on the matching tool. It declares no origins, and never copies any from a service.
 3. Through the network a tool's name has the `SERVICE__` prefix. A view cannot count on learning it from the app: `hostContext.toolInfo` is optional, and OpenCode leaves it out. The network writes the prefix into the page.
 
