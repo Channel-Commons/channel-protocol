@@ -62,4 +62,4 @@ Measured the same day with a program that asked as the page does.
 
 - One owner had the network, the service and the app, so nothing here tests whether a root may see another owner's content.
 
-Next: a longer run, and a network whose services have different owners. After the trial, the reference stopped repeating a page's data as text, which should halve what the root sends. That has not been tried in the app.
+Next: a longer run, and a network whose services have different owners. After the trial, the reference stopped repeating a page's data as text. Measured again on the same server, one viewer took 0.21 MB a second and 6.0% of a core, and four took 0.78 MB and 19%. The traffic halved, and the processor time fell only a little. The app has not been tried with this version.
