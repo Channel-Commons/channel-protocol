@@ -1,6 +1,6 @@
 ---
 id: network-content
-status: in-review
+status: accepted
 ---
 
 # What a network can see and carry
@@ -60,11 +60,15 @@ The trial had one owner for everything, and at most eight viewers. A network whe
 
 ## Review
 
-On 2026-12-22 the founding maintainer rejected the narrower version. His reasons: whoever runs the network has a level of control over all of it, so the draft should assume that the network can and should see the traffic in its channels, and the cost is acceptable. The draft text follows that direction. This proposal has not been accepted yet, and nobody outside the project has reviewed it.
+On 2026-12-22 the founding maintainer rejected the narrower version. His reasons: whoever runs the network has a level of control over all of it, so the draft should assume that the network can and should see the traffic in its channels, and the cost is acceptable. The draft text follows that direction. Nobody outside the project has reviewed it.
 
 The strongest objection is that a rule against carrying content, even without protection behind it, discourages an operator from looking. Open questions: should a network have to tell people when it keeps or inspects content? Should a client say who runs a network before a person joins?
 
 ## Decision
+
+2026-12-22. Neal Riley accepted this proposal, after the draft text and the reference followed it. His reasons are the ones recorded in the review: the people who run a network control it, so it should be assumed to see the traffic in its channels, and the cost of carrying it is acceptable. No dissent was raised. The objection and the open questions above remain.
+
+It replaces one sentence of [first exchange](first-exchange.md) and the first sentence of point 5 in [operations that a service adds](service-operations.md). Both stay accepted otherwise.
 
 ## Follow-up
 
