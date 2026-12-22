@@ -43,8 +43,6 @@ type Op struct {
 	// Recognised lets the operation be used without a credential from a
 	// connection that the server recognises.
 	Recognised bool
-	// Unlisted leaves the operation out of the list of MCP tools.
-	Unlisted bool
 
 	run   func(context.Context, *Caller, json.RawMessage) (any, error)
 	input reflect.Type
@@ -102,7 +100,7 @@ type Server struct {
 	// Instructions tell an AI app what the MCP server is for.
 	Instructions string
 	// Tools adds MCP tools and views for one request, and may leave some
-	// tools unlisted or out.
+	// tools out.
 	Tools func(ctx context.Context, h http.Header, all []*Op) ([]*Op, []*View)
 	// Views are offered to MCP clients when Tools is nil.
 	Views []*View
@@ -218,17 +216,6 @@ func (s *Server) tools(ops []*Op, views []*View) *mcp.Server {
 					Meta: mcp.Meta{"ui": map[string]any{"prefersBorder": true}}}}}, nil
 			})
 	}
-	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
-		return func(ctx context.Context, method string, r mcp.Request) (mcp.Result, error) {
-			result, err := next(ctx, method, r)
-			if list, ok := result.(*mcp.ListToolsResult); ok && err == nil {
-				list.Tools = slices.DeleteFunc(slices.Clone(list.Tools), func(t *mcp.Tool) bool {
-					return slices.ContainsFunc(ops, func(op *Op) bool { return op.Unlisted && op.Info.Name == t.Name })
-				})
-			}
-			return result, err
-		}
-	})
 	return server
 }
 

@@ -50,20 +50,20 @@ The server is stateless, so it learns an app's abilities only from apps on proto
 
 ## One server, many services
 
-**This needs settling before the network serves any service's HTML.**
+The founding maintainer [settled this](../../proposals/views.md#review) on 2026-12-22: the operator lists the services, and the network stays one server.
 
 An app treats one MCP server as one party. The network is one server that stands for every service. A view from one service can therefore call any tool the app lets views call, which by default is every tool: another service's controls, `call_service` and `request_access`. [Claude's documentation](https://claude.com/docs/connectors/building/mcp-apps/app-tools) says the person sees no prompt when a view calls its own server's tools.
 
-One case is worse. The network hides `issue_token` from apps but still answers it, and the existing sign-in test relies on that. If an app passes a view's call through, the view can get a token for another service and hand it to its own service, where it works for up to ten minutes.
+One case is worse. The network hid `issue_token` from apps but still answered it. If an app passed a view's call through, the view could get a token for another service and hand it to its own service, which could use it for up to ten minutes. Since 2026-12-22 the draft [keeps it from apps over MCP](../../spec/draft/operations.md#what-an-app-gets-over-mcp).
 
 Recommendations, all followed in `reference/`:
 
 - The network serves views only from services its operator lists.
 - It marks every other tool `"visibility": ["model"]`. Apps must then refuse a view's call to it.
-- With views on, it removes the hidden tools for apps instead of only hiding them.
+- It removes the hidden tools for apps instead of only hiding them, with or without views.
 - Listed services can still call one another. Only a separate MCP server for each service would stop that.
 
-The [accepted proposal](../../proposals/service-operations.md) already suggests letting a person choose which services an app sees. Views make that more urgent.
+The [accepted proposal](../../proposals/service-operations.md) already suggests letting a person choose which services an app sees. For now the operator chooses.
 
 ## Sound and video
 

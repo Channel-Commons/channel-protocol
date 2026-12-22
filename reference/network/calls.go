@@ -269,12 +269,12 @@ func (n *Network) pass(ctx context.Context, c *rpc.Caller, service, operation st
 	return out, err
 }
 
-// notForApps are operations of the root that an app is not shown.
+// notForApps are operations of the root that an app does not get over MCP. An
+// app may show a service's page, which can ask for any tool by name.
 var notForApps = []string{"write_item", "inspect_queue", "pull_item", "ack_item", "issue_token", "list_apps", "remove_app"}
 
-// tools shows an MCP client the operations of every service that is online,
-// and the views of those that the operator listed. An app does not see what it
-// may not use.
+// tools gives an MCP client the operations of every service that is online, and
+// the views of those that the operator listed.
 func (n *Network) tools(ctx context.Context, h http.Header, all []*rpc.Op) ([]*rpc.Op, []*rpc.View) {
 	bearer, _ := strings.CutPrefix(h.Get("Authorization"), "Bearer ")
 	c, err := n.authenticate(bearer)
@@ -282,20 +282,8 @@ func (n *Network) tools(ctx context.Context, h http.Header, all []*rpc.Op) ([]*r
 		return all, nil
 	}
 	out := slices.Clone(all)
-	switch {
-	case c.App == "":
-	case len(n.cfg.Views) > 0:
-		// A page may ask for a tool by name, listed or not. With views on, an
-		// app's MCP connection has none of these at all.
+	if c.App != "" {
 		out = slices.DeleteFunc(out, func(op *rpc.Op) bool { return slices.Contains(notForApps, op.Info.Name) })
-	default:
-		for i, op := range out {
-			if slices.Contains(notForApps, op.Info.Name) {
-				hidden := *op
-				hidden.Unlisted = true
-				out[i] = &hidden
-			}
-		}
 	}
 	n.mu.Lock()
 	var names []string

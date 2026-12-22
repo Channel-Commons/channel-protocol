@@ -1,6 +1,6 @@
 # Conformance cases
 
-Cases for the [unreleased draft](../draft/README.md). Each starts from an empty network with synthetic data. **Run each case over REST and over MCP.** It fails if either run differs from the expected result or from the other. Text streams over MCP use `listen`. Media streams are opened from `connect` in both runs.
+Cases for the [unreleased draft](../draft/README.md). Each starts from an empty network with synthetic data. **Run each case over REST and over MCP.** It fails if either run differs from the expected result or from the other, unless the case names one of them. Text streams over MCP use `listen`. Media streams are opened from `connect` in both runs.
 
 `ana` owns the service, `ben` is another identity, and `cal` is a third. A result code is an [error code](../draft/records.md#errors).
 
@@ -123,8 +123,9 @@ Roles: network root and service. Rules: [identification](../draft/identity-and-a
 | SGN-2 | The same from an unknown device, and from a page of another site | `unauthenticated` both times |
 | SGN-3 | Any other operation from a recognised connection without a credential | `unauthenticated` |
 | SGN-4 | An app signs in and calls an operation through the root | It succeeds. The service sees the identity and the app |
-| SGN-5 | The app calls `decide_access`, and sends a registration message | `access_denied` both times |
+| SGN-5 | The app calls `decide_access` at a service, and sends the root a registration message over REST | `access_denied` both times |
 | SGN-6 | The app uses its token for the root at a service | `unauthenticated` |
 | SGN-7 | Sign in with a changed return address, a wrong verifier, or a code used twice | Refused each time. A reused code also ends the first sign-in |
 | SGN-8 | Renew, wait until a repeat is no longer accepted, then use the first renewal token again | The second attempt fails and ends the app's sign-in |
 | SGN-9 | Remove the app, then renew | Refused |
+| SGN-10 | Over MCP, the app lists the root's tools and calls each one that [it does not get](../draft/operations.md#what-an-app-gets-over-mcp). Then it calls `issue_token` over REST | None is listed. Each call fails like a call to an unknown tool. REST gives a token |
