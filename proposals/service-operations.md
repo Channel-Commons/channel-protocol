@@ -54,4 +54,4 @@ Neal asked on 2026-12-21 for a stream that an AI app can control through the net
 
 - [Trial with an AI app](../docs/integrations/2026-12-21-controlled-film-on-tailscale.md)
 - [Operations draft](../spec/draft/operations.md#a-services-own-operations)
-- 2026-12-22: [what a network can see and carry](network-content.md), in review, would replace the first sentence of point 5
+- 2026-12-22: [what a network can see and carry](network-content.md), accepted, replaces the first sentence of point 5

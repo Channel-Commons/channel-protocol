@@ -10,7 +10,7 @@
 
 ## The rule it broke
 
-At the time, the draft said that a root must not carry the content of another service's channels. [What a network can see and carry](../../proposals/network-content.md), in review, has since changed that text. Here the video passed through the root. The page asked the app to call an operation, `next_part`, about once a second. The app sent the call to the network, and the network passed it to the service. Each answer held about a second of picture and sound as text. The page had no credential and no connection of its own.
+At the time, the draft said that a root must not carry the content of another service's channels. [What a network can see and carry](../../proposals/network-content.md), accepted later the same day, changed that text. Here the video passed through the root. The page asked the app to call an operation, `next_part`, about once a second. The app sent the call to the network, and the network passed it to the service. Each answer held about a second of picture and sound as text. The page had no credential and no connection of its own.
 
 ## Reproduce
 
