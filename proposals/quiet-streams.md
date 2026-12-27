@@ -54,7 +54,9 @@ Tried on 2026-12-26 on one computer:
 - A `free` box inside a fragment moves the media data and breaks decoding. That is why point 2 allows it only between fragments.
 - The reference already sends a comment every 15 seconds on text streams.
 
-Missing: browsers, and a real load balancer and content network. A browser that refuses a `free` box before the initialisation segment would count against point 2.
+- On 2026-12-27, through CloudFront, a response that sent its headers and then nothing was cut after 120 seconds. `curl` reported an error over HTTP/1 and over HTTP/2. With a comment every 100 seconds the same response finished normally.
+
+Missing: browsers. A browser that refuses a `free` box before the initialisation segment would count against point 2.
 
 ## Review
 

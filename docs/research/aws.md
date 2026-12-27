@@ -1,8 +1,8 @@
 # Running a network on AWS
 
-Reviewed 2026-12-26, and updated the next day, against draft `draft-2026-12-21.3`. This is research, not a rule and not a recommendation of a provider. **Nothing has run on AWS yet.**
+Reviewed 2026-12-26, and updated the next day, against draft `draft-2026-12-21.3`. This is research, not a rule and not a recommendation of a provider. A small test program has [run on AWS](#measured-on-aws). No network has.
 
-Each claim is marked. **Read**: in AWS documentation on 2026-12-26 or 27, with a link. **Measured**: tried on one computer that day, without AWS. **Assumed**: neither.
+Each claim is marked. **Read**: in AWS documentation on 2026-12-26 or 27, with a link. **Measured**: tried on one computer without AWS, or on AWS where it says so. **Assumed**: neither.
 
 ## Short answers
 
@@ -70,7 +70,7 @@ Compared for one small network. "First limit" is what a growing network meets fi
 
 | Duty | Option | Meets the rule | First limit | Still to write | Leaving |
 | --- | --- | --- | --- | --- | --- |
-| Front door | Application Load Balancer | Yes, up to 4,000 s of silence | [100 rules](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-limits.html) | Little | Easy |
+| Front door | Application Load Balancer | Up to 4,000 s of silence. It [holds about 1 MB](#measured-on-aws) for a slow listener | [100 rules](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-limits.html) | Little | Easy |
 | | The same behind CloudFront | [120 s](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/cloudfront-limits.html) of silence, unless AWS raises it | The silence | Filler | Easy |
 | | Network Load Balancer | Yes. [Keepalive packets count](https://docs.aws.amazon.com/elasticloadbalancing/latest/network/update-idle-timeout.html) as activity | No routing by name, [no firewall](https://docs.aws.amazon.com/waf/latest/developerguide/how-aws-waf-works-resources.html) | Routing and certificates | Easy |
 | | API Gateway | Not for media | 15 minutes | A second path | Medium |
@@ -101,7 +101,7 @@ Idle cost is for the root and one text service, computed from public list prices
 | Shape | Idle, a month | Busy | How it fails | Verdict |
 | --- | --- | --- | --- | --- |
 | A. Load balancer, containers, DynamoDB, S3, KMS, Cognito | $60 with a firewall | $0.09 for each GB sent, after 100 GB a month | A stopped container cuts its streams. State survives | Runs the draft as written, except for silence over 4,000 s |
-| A with CloudFront in front, on a [flat-rate plan](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/flat-rate-pricing-plan.html) | $39 without IPv4, $53 with | The plan includes transfer and a firewall | The same, and silence is cut after 120 s | **Best fit for a small public network**, once there is an answer on silence |
+| A with CloudFront in front, on a [flat-rate plan](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/flat-rate-pricing-plan.html) | $39 without IPv4, $53 with | The plan includes transfer and a firewall | The same, and silence is cut after 120 s | **Best fit for a small public network**, once there is an answer on silence and on [held bytes](#measured-on-aws). Text can start without |
 | B. Short operations on Lambda, streams in containers | About $8 less than A | The same | The two halves can fail apart | Two paths that must behave the same, to save one small container |
 | C. Managed video | A or B | IVS: about $0.07 for each viewer-hour | Withdrawn access may not end a stream in time | Worth a look for many viewers. Not at ten |
 | D. AgentCore Gateway in front of MCP | A, and little more | A price for each call | One more party that must know our rules for apps | Only if agents that can use nothing else must reach the network |
@@ -114,7 +114,7 @@ On one computer, without AWS. "Two copies" are two instances that share only a t
 | Question | Result | Limits |
 | --- | --- | --- |
 | Do the queue rules hold on DynamoDB? | Against DynamoDB Local, 24 random runs of 250 steps gave the same results as `reference/queue` in both modes. With 10 competing readers, 1 in 5 of which never acknowledged, every item was consumed once and never held twice, in 10 runs. With the lease condition removed the same test reported 839 errors | Local [never reports a conflict between transactions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DynamoDBLocal.UsageNotes.html) |
-| Can two copies end a stream in 5 seconds? | 24 streams ended 77 to 994 ms after access was withdrawn elsewhere. With the table out of reach, both copies ended their streams after 3.8 s | No proxy in between. A slow listener behind one is untested |
+| Can two copies end a stream in 5 seconds? | 24 streams ended 77 to 994 ms after access was withdrawn elsewhere. With the table out of reach, both copies ended their streams after 3.8 s | No proxy in between. [With one](#measured-on-aws) a slow listener gets more |
 | Does a signature in the form KMS gives pass our check? | Yes for `ED25519_SHA_512`. The prehashed form is refused. The largest signing input was 905 of 4,096 bytes | Made locally, not by KMS |
 | What does a listener see when a silent stream is cut? | An error, not a normal end: `curl` exits 18 over HTTP/1 and 16 over HTTP/2, and Go returns `unexpected EOF`. The service sees the listener leave | The proxy stood in for a load balancer |
 | Do keepalive packets save a silent stream? | Through a connection tracker with a 20 s limit, a stream that was silent for 50 s arrived with them, and never arrived without. Without them the sender saw no error | A load balancer that counts bytes ignores them |
@@ -122,6 +122,18 @@ On one computer, without AWS. "Two copies" are two instances that share only a t
 | Can AI apps sign in to a root that knows people from a browser session? | Codex 0.177.4 and Claude Code 2.1.349 did, with the root unchanged behind a small layer | On one computer, with a stand-in for Cognito and for the person's browser |
 | Can one signed-in person be one identity everywhere, and everyone else be refused? | Yes, with a page where the person approves a key. An unknown key, a stranger with a valid sign-in and a page of another site were refused | The page is a trial, and not in `reference/`. The Mac player cannot use it yet |
 | What does one prepared video cost to send? | Copying took 0.14 s of processor time for 20 s of video. Encoding took 10.7 s | 1280×720, on an Apple M5 |
+
+## Measured on AWS
+
+On 2026-12-27 in London, with one test program in the smallest container, behind the load balancer and CloudFront. The listener was one computer in the UK.
+
+| Question | Result | Limits |
+| --- | --- | --- |
+| Do containers work with IPv6 alone? | Yes: fetching the image, logs, DynamoDB and KMS. The image needs the registry's `on.aws` name, and the programs need dual-stack endpoints | Only these services |
+| Does a signature made by KMS pass our check? | Yes, with `ED25519_SHA_512` and the message as it is. It took 4 to 5 ms | A few calls |
+| How long does a silent stream live? | Through CloudFront it was cut after 120 s, with an error for the listener. A comment every 100 s kept it alive. Through the load balancer, 90 s of silence passed | The load balancer's limit of 4,000 s was not reached |
+| Does a slow listener stop getting bytes within 5 s after access ends? | **No**, through CloudFront or any load balancer that ends the connection itself. They hold about 1 MB or more and deliver it: 18 s to more than 45 s. Yes, 1.4 to 4.1 s, through a Network Load Balancer that passes TCP on, if the service keeps a small send buffer and resets the connection | One listener reading 20 or 60 KB a second. [Table](../../proposals/held-bytes.md#evidence) |
+| May an ordinary account use CloudFront's free plan? | Yes, also inside a company's organisation. The one who subscribes needs a few more read permissions, as in AWS's policy `CloudFrontFullAccess` | One account |
 
 ## Before you start
 
@@ -133,11 +145,8 @@ On one computer, without AWS. "Two copies" are two instances that share only a t
 
 Each needs an account and costs cents, if it is removed the same day.
 
-1. A silent stream through the real load balancer and through CloudFront, with and without filler.
-2. Access withdrawn from a slow listener behind both. They may hold bytes that the service has already sent.
-3. A signature made by KMS, checked by `reference/protocol`.
-4. Conflicts between transactions in real DynamoDB.
-5. Ten viewers on the smallest container.
+1. Conflicts between transactions in real DynamoDB.
+2. Ten viewers on the smallest container.
 
 ## Gaps in the draft
 
@@ -150,5 +159,6 @@ Each has a proposal in `draft`. None is decided.
 | The network has one key, and services keep it for good | [Changing the network's key](../../proposals/network-key-change.md) |
 | A refusal for asking too often looks like a fault, and the root must remember strangers' messages for ever | [Limits on a public network](../../proposals/request-limits.md) |
 | An identity cannot be removed | [Leaving a network](../../proposals/leaving.md) |
+| Servers in between go on delivering what they hold after a service ends a stream | [Bytes that a proxy still holds](../../proposals/held-bytes.md) |
 
 Closing a network to unknown keys needs no new rule. A network [chooses its ways](../../spec/draft/identity-and-access.md#identification) of recognising people. If `key` is not among them, it refuses `identity.register`, and `reference/` answers `access_denied`. Such a network cannot run the cases that register with a key, so test with a separate, temporary one.

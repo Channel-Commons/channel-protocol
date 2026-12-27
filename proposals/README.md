@@ -17,6 +17,7 @@
 - [Changing the network's key](network-key-change.md)
 - [Limits on a public network](request-limits.md)
 - [Leaving a network](leaving.md)
+- [Bytes that a proxy still holds](held-bytes.md)
 
 Add a Markdown link here for each new proposal. Use its title and a link relative to this directory. Keep closed records visible. Each file owns its status and decision, so the index need not repeat either.
 
