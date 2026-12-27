@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -345,7 +346,9 @@ func (s *Service) sync(ctx context.Context) bool {
 	for path := range s.st.Value.Recent { // nothing broadcast is kept
 		old = append(old, s.trim(path, backlog)...)
 	}
-	if err := s.save(); err != nil {
+	if err := s.save(); errors.Is(err, store.ErrChanged) {
+		// Another copy was first. This is tidying, and the next heartbeat does it.
+	} else if err != nil {
 		s.cfg.Log.Error("state not saved", "error", err)
 	} else {
 		s.discard(old)

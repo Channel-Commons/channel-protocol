@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"time"
@@ -200,13 +201,14 @@ func (k *Kept[T]) Age() time.Duration {
 	return time.Since(k.current)
 }
 
-// Again repeats a change for as long as other copies are first.
+// Again repeats a change while other copies are first, for up to 3 seconds.
 func Again(change func() error) error {
-	for wait := 5 * time.Millisecond; ; wait *= 2 {
+	begun := time.Now()
+	for wait := 5 * time.Millisecond; ; wait = min(2*wait, 200*time.Millisecond) {
 		err := change()
-		if !errors.Is(err, ErrChanged) || wait > time.Second {
+		if !errors.Is(err, ErrChanged) || time.Since(begun) > 3*time.Second {
 			return err
 		}
-		time.Sleep(wait)
+		time.Sleep(rand.N(wait)) // not in step with the others
 	}
 }

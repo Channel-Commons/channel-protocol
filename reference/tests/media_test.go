@@ -141,7 +141,8 @@ func TestMedia(t *testing.T) {
 		same(w, "captions", len(items), 3)
 		for _, item := range items {
 			same(w, "caption timeline", item.Timeline, picture.Timeline.ID)
-			due := picture.Timeline.Epoch.Add(time.Duration(*item.MediaTime * float64(time.Second)))
+			// The first two seconds of a source go out together, and their captions with them.
+			due := picture.Timeline.Epoch.Add(max(2*time.Second, time.Duration(*item.MediaTime*float64(time.Second))))
 			if off := item.WrittenAt.Sub(due); off < -50*time.Millisecond || off > 500*time.Millisecond {
 				w.t.Fatalf("caption %q was sent %v from its time", item.Content, off)
 			}

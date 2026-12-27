@@ -6,6 +6,10 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/Channel-Commons/channel-protocol/reference/protocol"
@@ -34,10 +38,38 @@ type Seen struct {
 type Queue struct {
 	Mode    string            `json:"mode"`
 	Next    int64             `json:"next"`
-	Entries []*Entry          `json:"entries"`
+	Entries Entries           `json:"entries"`
 	Leases  map[string]*lease `json:"leases"`
 	Cursors map[string]int64  `json:"cursors"`
 	Seen    map[string]Seen   `json:"seen"`
+}
+
+// Entries are in the order of their sequence. They are saved by sequence, so a
+// store that saves only what changed need not write the rest when one goes.
+type Entries []*Entry
+
+func (all Entries) MarshalJSON() ([]byte, error) {
+	by := make(map[string]*Entry, len(all))
+	for _, e := range all {
+		by[fmt.Sprintf("%020d", e.Item.Sequence)] = e
+	}
+	return json.Marshal(by)
+}
+
+// UnmarshalJSON also reads the list that earlier versions saved.
+func (all *Entries) UnmarshalJSON(raw []byte) error {
+	if len(raw) > 0 && raw[0] != '{' {
+		return json.Unmarshal(raw, (*[]*Entry)(all))
+	}
+	var by map[string]*Entry
+	if err := json.Unmarshal(raw, &by); err != nil {
+		return err
+	}
+	*all = nil
+	for _, name := range slices.Sorted(maps.Keys(by)) {
+		*all = append(*all, by[name])
+	}
+	return nil
 }
 
 func New(mode string) *Queue {

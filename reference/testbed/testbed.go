@@ -37,7 +37,7 @@ type Config struct {
 	// Open gives a server its own URL, and returns how to close it.
 	Open func(h http.Handler) (url string, closed func(), err error)
 	// Store returns the place for the state of one program. The same name
-	// always means the same place.
+	// always means the same place. Each copy of a program asks for its own.
 	Store func(name string) store.Store
 	// Dir returns a directory for the clips of one service.
 	Dir func(name string) string
@@ -80,7 +80,7 @@ type World struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 	root     *server
-	state    store.Store
+	state    string // name of the root's store
 	device   atomic.Value
 	mu       sync.Mutex
 	services map[string]*running
@@ -107,10 +107,10 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // faulty can refuse to save, as a full disk would.
 type faulty struct {
 	store.Store
-	broken atomic.Bool
+	broken *atomic.Bool
 }
 
-func (f *faulty) Save(raw []byte, was string) (string, error) {
+func (f faulty) Save(raw []byte, was string) (string, error) {
 	if f.broken.Load() {
 		return "", errors.New("saving fails, because the test asked for it")
 	}
@@ -120,7 +120,8 @@ func (f *faulty) Save(raw []byte, was string) (string, error) {
 type running struct {
 	*server
 	first  *service.Service
-	state  *faulty
+	state  string // name of its store
+	broken atomic.Bool
 	stops  []func()
 	ended  chan time.Time
 	prefix atomic.Value
@@ -131,7 +132,7 @@ func (b *Bed) World(o Options) (*World, error) {
 	w := &World{ID: strings.ToLower(rand.Text()[:10]), bed: b, root: &server{}, services: map[string]*running{}, outside: map[string]*outside{}}
 	w.ctx, w.cancel = context.WithCancel(context.Background())
 	w.root.set()
-	w.state = b.cfg.Store(w.ID + "/network")
+	w.state = w.ID + "/network"
 	var err error
 	if w.URL, err = w.open(w.root); err != nil {
 		return nil, err
@@ -154,7 +155,7 @@ func (w *World) open(h http.Handler) (string, error) {
 
 // Root starts the network root again with other options.
 func (w *World) Root(o Options) error {
-	cfg := network.Config{Name: Network, URL: w.URL, Store: w.state, Key: w.bed.cfg.Key, StaleAfter: o.StaleAfter,
+	cfg := network.Config{Name: Network, URL: w.URL, Key: w.bed.cfg.Key, StaleAfter: o.StaleAfter,
 		TokenLife: o.TokenLife, RenewAgain: o.RenewAgain, AllowURL: !o.AssignURL, HTTP: &http.Client{}, Log: w.bed.cfg.Log,
 		Apps: o.Apps, People: o.People, Closed: o.Closed, Views: o.Views}
 	if o.Recognise {
@@ -169,6 +170,7 @@ func (w *World) Root(o Options) error {
 	}
 	var all []http.Handler
 	for range copies {
+		cfg.Store = w.bed.cfg.Store(w.state)
 		n, err := network.New(cfg)
 		if err != nil {
 			return err
@@ -185,7 +187,7 @@ func (w *World) Device(identity string) { w.device.Store(identity) }
 // Forget gives the root an empty state, as if someone had replaced it.
 func (w *World) Forget() {
 	w.root.set()
-	w.state = w.bed.cfg.Store(w.ID + "/network-" + strings.ToLower(rand.Text()[:5]))
+	w.state = w.ID + "/network-" + strings.ToLower(rand.Text()[:5])
 }
 
 // Service gives a service a URL. It does not run yet.
@@ -198,7 +200,7 @@ func (w *World) Service() (string, error) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	r.state = &faulty{Store: w.bed.cfg.Store(fmt.Sprintf("%s/service-%d", w.ID, len(w.services)))}
+	r.state = fmt.Sprintf("%s/service-%d", w.ID, len(w.services))
 	w.services[url] = r
 	return url, nil
 }
@@ -218,7 +220,7 @@ func (w *World) Run(url string, cfg service.Config) error {
 	if err != nil {
 		return err
 	}
-	cfg.Network, cfg.URL, cfg.Store, cfg.HTTP, cfg.Log = w.URL, url, r.state, &http.Client{}, w.bed.cfg.Log
+	cfg.Network, cfg.URL, cfg.HTTP, cfg.Log = w.URL, url, &http.Client{}, w.bed.cfg.Log
 	cfg.Dir = w.bed.cfg.Dir(w.ID + "/" + cfg.Name)
 	if cfg.Heartbeat == 0 {
 		cfg.Heartbeat = 200 * time.Millisecond
@@ -230,6 +232,7 @@ func (w *World) Run(url string, cfg service.Config) error {
 	var all []http.Handler
 	r.first, r.stops = nil, nil
 	for range copies {
+		cfg.Store = faulty{w.bed.cfg.Store(r.state), &r.broken}
 		s, err := service.New(cfg)
 		if err != nil {
 			return err
@@ -290,7 +293,7 @@ func (w *World) Stop(url string, copies int) error {
 func (w *World) Break(url string, broken bool) error {
 	r, err := w.service(url)
 	if err == nil {
-		r.state.broken.Store(broken)
+		r.broken.Store(broken)
 	}
 	return err
 }
