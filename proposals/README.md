@@ -12,6 +12,11 @@
 - [Where a channel starts when it wakes](on-wake.md)
 - [Views that an AI app shows](views.md)
 - [What a network can see and carry](network-content.md)
+- [Filler on a quiet stream](quiet-streams.md)
+- [A page where a person acts for themselves](person-page.md)
+- [Changing the network's key](network-key-change.md)
+- [Limits on a public network](request-limits.md)
+- [Leaving a network](leaving.md)
 
 Add a Markdown link here for each new proposal. Use its title and a link relative to this directory. Keep closed records visible. Each file owns its status and decision, so the index need not repeat either.
 

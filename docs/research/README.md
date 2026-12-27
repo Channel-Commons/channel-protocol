@@ -20,6 +20,7 @@ Use these notes to design the process of making a standard. They summarize outsi
 - To choose release conventions, use the [version comparison](../maintainers/releases.md).
 - To review licensing or GitHub configuration, use the [publication guide](../maintainers/publication.md).
 - To weigh views, media and access for AI apps, use the [MCP Apps notes](mcp-apps.md).
+- To run a network on a public address, use the [notes on AWS](aws.md).
 
 ## Maintain these notes
 
