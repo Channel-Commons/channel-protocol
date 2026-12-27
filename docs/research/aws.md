@@ -1,6 +1,6 @@
 # Running a network on AWS
 
-Reviewed 2026-12-26, and updated the next day, against draft `draft-2026-12-21.3`. This is research, not a rule and not a recommendation of a provider. A small test program has [run on AWS](#measured-on-aws). No network has.
+Reviewed 2026-12-26, and updated the next day, against draft `draft-2026-12-21.3`. This is research, not a rule and not a recommendation of a provider. Temporary networks have [run on AWS](#measured-on-aws) and passed [the cases](../integrations/2026-12-27-cases-on-aws.md).
 
 Each claim is marked. **Read**: in AWS documentation on 2026-12-26 or 27, with a link. **Measured**: tried on one computer without AWS, or on AWS where it says so. **Assumed**: neither.
 
@@ -50,6 +50,8 @@ The draft leaves these to whoever runs a network. A public address needs them.
 | A person's data | A way to remove it everywhere, backups included |
 
 ## What the reference assumes
+
+As it was on 2026-12-26. Since then, state, sign-ins in progress and the network's key can live elsewhere, and the cases take an address. [How](../../reference/README.md#keep-state-somewhere-else).
 
 | Assumption | Where | On AWS |
 | --- | --- | --- |
@@ -133,7 +135,9 @@ On 2026-12-27 in London, with one test program in the smallest container, behind
 | Does a signature made by KMS pass our check? | Yes, with `ED25519_SHA_512` and the message as it is. It took 4 to 5 ms | A few calls |
 | How long does a silent stream live? | Through CloudFront it was cut after 120 s, with an error for the listener. A comment every 100 s kept it alive. Through the load balancer, 90 s of silence passed | The load balancer's limit of 4,000 s was not reached |
 | Does a slow listener stop getting bytes within 5 s after access ends? | **No**, through CloudFront or any load balancer that ends the connection itself. They hold about 1 MB or more and deliver it: 18 s to more than 45 s. Yes, 1.4 to 4.1 s, through a Network Load Balancer that passes TCP on, if the service keeps a small send buffer and resets the connection | One listener reading 20 or 60 KB a second. [Table](../../proposals/held-bytes.md#evidence) |
-| May an ordinary account use CloudFront's free plan? | Yes, also inside a company's organisation. The one who subscribes needs a few more read permissions, as in AWS's policy `CloudFrontFullAccess` | One account |
+| Do the rules hold with state in DynamoDB and several copies? | Yes. [All cases that can run from outside](../integrations/2026-12-27-cases-on-aws.md) pass, also while one of two copies stops | One container, short runs |
+| How many changes a second can one program save? | 60 at least, with two copies competing. Each change is one transaction that must find the version it read, so only one can succeed at a time | Worked out from 90 items written, leased and acknowledged by 16 clients in 3.8 to 4.5 s. The highest rate was not looked for |
+| May an ordinary account use CloudFront's free plan? | Yes, also inside a company's organisation. The one who subscribes needs a few more read permissions, as in AWS's policy `CloudFrontFullAccess`. Its firewall cannot limit requests by name or path, only for all of them | One account |
 
 ## Before you start
 

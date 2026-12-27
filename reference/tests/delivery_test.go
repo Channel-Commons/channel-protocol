@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -161,12 +162,14 @@ func TestBroadcast(t *testing.T) {
 		_ = r.Write(conn)
 		const n = 120
 		got := listen(w, w.ben, s, n)
-		start := time.Now()
+		start, limit := time.Now(), 15*time.Second
+		if os.Getenv("CHANNEL_TESTBED") != "" {
+			limit = 30 * time.Second // the way there is slower
+		}
 		big := strings.Repeat("x", 50_000)
 		for i := range n {
 			w.code("publish", w.ana.Do(w.ctx, s, "publish", protocol.PublishRequest{Channel: "/answers", ID: client.NewID(), Content: big}, nil), "")
-			// A listener that never reads would hold the sender for good. A distant network is only slow.
-			if took := time.Since(start); took > 30*time.Second {
+			if took := time.Since(start); took > limit {
 				w.t.Fatalf("the sender was held up: %d items in %v", i, took)
 			}
 		}

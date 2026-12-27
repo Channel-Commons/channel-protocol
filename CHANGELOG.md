@@ -19,6 +19,9 @@ There are no published Channel Protocol releases.
 - Added [guides](reference/guide/README.md) from an empty tailnet to services of your own in Docker, and [`examples/loop`](reference/examples/loop/main.go), a service program to copy. OpenCode can sign in like Claude Code and Codex. `channel watch -for` now fails, with a message, when nothing arrived in that time.
 - A service's own program can take items from its text queues and put text on them, with `Take` and `Put`.
 - Added [views](reference/README.md#views-in-ai-apps) to try what became the proposal [views that an AI app shows](proposals/views.md). A service with a player now serves a page of controls and marks its MCP tools for apps that show pages. A network offers pages only for the services listed in `views`, and nothing changes without that list. [Tried with OpenCode and Codex](docs/integrations/2026-12-22-player-view-in-ai-apps.md), and [seen in the ChatGPT desktop app](docs/integrations/2026-12-22-video-in-an-ai-app.md).
+- State can be kept in a [store of your own](reference/README.md#keep-state-somewhere-else), which several copies of a program share, and the network can sign with a key that it cannot read. The default is still a file. Files that earlier versions saved are read as before. An earlier version cannot read a file with queued items that this one saved.
+- The cases can run against [a network somewhere else](reference/README.md#test), through a test bed that they control. They [pass on AWS](docs/integrations/2026-12-27-cases-on-aws.md).
+- A closed network now refuses every registration message of an unknown key at once, and keeps nothing of it. Before, it kept the message and its reply.
 - The page of a player also shows the picture and plays the sound, where the app can decode H.264. They pass through the network, about once a second, and are kept from the model by apps that follow the page-only mark.
 
 ### Protocol

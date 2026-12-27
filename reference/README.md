@@ -57,7 +57,7 @@ A root and a service each keep their state as one value in a [store](store/store
 - a copy that cannot read the store for 3 seconds ends its streams
 - broadcast items stay in the store for a few seconds, so that every copy can pass them on
 
-The whole state is in memory and is written out on each change. That suits a network of tens of people, not thousands. Clips stay in `Dir`, and a source plays in one place, so a service with either of them runs as one copy.
+The whole state is in memory and is written out on each change. That suits a network of tens of people, not thousands: on DynamoDB, one program saved [60 or more changes a second](../docs/integrations/2026-12-27-cases-on-aws.md#limits-and-next-action), and the highest rate is not known. Clips stay in `Dir`, and a source plays in one place, so a service with either of them runs as one copy.
 
 ## Run it on a Tailscale network
 
