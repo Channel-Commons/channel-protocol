@@ -1,8 +1,8 @@
 # Running a network on AWS
 
-Reviewed 2026-12-26 against draft `draft-2026-12-21.3`. This is research, not a rule and not a recommendation of a provider. **Nothing has run on AWS yet.**
+Reviewed 2026-12-26, and updated the next day, against draft `draft-2026-12-21.3`. This is research, not a rule and not a recommendation of a provider. **Nothing has run on AWS yet.**
 
-Each claim is marked. **Read**: in AWS documentation on 2026-12-26, with a link. **Measured**: tried on one computer that day, without AWS. **Assumed**: neither.
+Each claim is marked. **Read**: in AWS documentation on 2026-12-26 or 27, with a link. **Measured**: tried on one computer that day, without AWS. **Assumed**: neither.
 
 ## Short answers
 
@@ -25,7 +25,7 @@ One row for each duty of the platform. Cases are in the [conformance list](../..
 | Two interfaces | Same input, result and error over REST and MCP. `describe` without a credential. Unknown input fields refused. [Operations](../../spec/draft/operations.md) | INP-1, REV-1, all | None | A gateway or firewall that answers with its own error body, or changes headers |
 | Registration | A queue at the root's `/`. Replies only for the sender's key. A repeated message gets its first reply. [Operations](../../spec/draft/operations.md#registration-messages) | REG, SVC-1 to 6 | No time limit on repeats | Any store that forgets. SQS FIFO remembers for [5 minutes](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/FIFO-queues-exactly-once-processing.html) (read) |
 | Proofs and tokens | Ed25519 throughout. Each token is for one service. [Identity](../../spec/draft/identity-and-access.md#tokens) | IDN-1, ACC | Proof 60 s, token 10 min, 30 s of clock difference | No managed check accepts Ed25519. [Load balancer](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/listener-verify-jwt.html): RS256. API Gateway: [RSA](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-jwt-authorizer.html), or [RSA and ECDSA](https://docs.aws.amazon.com/apigateway/latest/developerguide/rest-api-jwt-authorizer.html) (read) |
-| Recognising people | `key`, `connection` or `oauth`, or a way of the network's own. [Identification](../../spec/draft/identity-and-access.md#identification) | SGN-1 to 3 | None | Behind a load balancer every connection comes from the load balancer |
+| Recognising people | `key`, `connection` or `oauth`, or a way of the network's own. [Identification](../../spec/draft/identity-and-access.md#identification) | SGN-1 to 3 | None | Behind a load balancer every connection comes from the load balancer. A name inside a larger domain shares its site with strangers |
 | AI apps | The root is the OAuth authorization server. Apps can be listed and removed, and get fewer operations over MCP. [Apps](../../spec/draft/identity-and-access.md#apps) | SGN-4 to 10 | None | Sign-ins in progress held by one copy. A managed OAuth server signs its own tokens, not `channel-token` |
 | Access | `read` and `write` for each identity and channel. Withdrawal ends open streams. [Grants](../../spec/draft/identity-and-access.md) | ACC, MED-5, MED-9 | **5 seconds** | A copy that does not hear of it. A proxy that still holds bytes for a slow listener |
 | Forwarding | A new token for each forwarded request. Same outcome as calling directly, or `unavailable`. [Root](../../spec/draft/operations.md#network-root) | ACC-8 to 10, OPS-6 to 9 | The root's own size limit | A service address that points inside the network. One slow service |
@@ -122,6 +122,12 @@ On one computer, without AWS. "Two copies" are two instances that share only a t
 | Can AI apps sign in to a root that knows people from a browser session? | Codex 0.177.4 and Claude Code 2.1.349 did, with the root unchanged behind a small layer | On one computer, with a stand-in for Cognito and for the person's browser |
 | Can one signed-in person be one identity everywhere, and everyone else be refused? | Yes, with a page where the person approves a key. An unknown key, a stranger with a valid sign-in and a page of another site were refused | The page is a trial, and not in `reference/`. The Mac player cannot use it yet |
 | What does one prepared video cost to send? | Copying took 0.14 s of processor time for 20 s of video. Encoding took 10.7 s | 1280×720, on an Apple M5 |
+
+## Before you start
+
+- **Look at the limits of the account first.** A region allows [5 networks (VPCs)](https://docs.aws.amazon.com/vpc/latest/userguide/amazon-vpc-limits.html) until AWS raises it (read). An account that others use may have none left.
+- If the network's name is part of a larger domain, browsers treat every site under that domain as the same site, unless it is on the [public suffix list](https://publicsuffix.org/). Compare exact addresses, and keep cookies to one host.
+- A certificate for each service puts its name in public logs. A wildcard certificate shows only the network's name.
 
 ## To test on AWS
 

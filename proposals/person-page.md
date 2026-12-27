@@ -28,7 +28,7 @@ A stranger's key gets `access_denied`. So does a person who can sign in to Ana's
 4. A program opens the page with its public key in the query field `key`. The page MUST show the key and what approving it allows, and MUST NOT approve it without a clear action by the person.
 5. An approved key is one of the identity's keys. The program can use a [proof](../spec/draft/identity-and-access.md#proofs) from then on. An identity can have several keys.
 6. After a key is removed, the root MUST refuse its proofs. Tokens it already has end within 10 minutes.
-7. The network MUST NOT accept an approval that comes from a page of another site, or from the address of one of its services.
+7. The network MUST NOT accept an approval unless it comes from a page at the root's own address. A page at any other address is refused, also one of the network's services, or one under the same parent name. The same applies to a page on which a person decides about an app, where the draft now says only "another site".
 8. A network that does not list `key` MUST refuse `identity.register` with `access_denied`.
 
 Point 8 writes down what the draft already implies.
@@ -48,7 +48,7 @@ Nothing is released. A client ignores ways that it does not know, and an older c
 
 **Someone could send Ana a link that carries their own key.** If she approves it they can act as her, and let others in. The page must say so, show the key in a form she can compare with her terminal, and never have approval as the preselected answer. This risk remains.
 
-Services live on names beneath the root's name, so a browser treats them as the same site. A cookie limited to the same site does not stop a hostile service. The page must check the exact origin of a request, and use a cookie that other names cannot set, such as one with the `__Host-` prefix.
+Services live on names beneath the root's name, so a browser treats them as the same site. The same is true of unrelated sites, if the network's name is part of a larger domain. A cookie limited to the same site stops none of them. The page must check the exact origin of a request, and use a cookie that other names cannot set, such as one with the `__Host-` prefix.
 
 The page becomes the way to every right of a person. How they sign in should resist phishing.
 
@@ -58,6 +58,7 @@ Tried on 2026-12-26 with a changed copy of `reference/`, on one computer and wit
 
 - A stranger's key could not register, under a new name or as `ana`. A stranger with a valid sign-in got no page and could not allow an app.
 - An approval sent from another site was refused.
+- Tried on 2026-12-27 with the unchanged sign-in page for apps: an answer from a sibling name was refused, as was one from another site. `reference/` already compares the exact address, so point 7 asks nothing new of it.
 - With an approved key, the unchanged terminal client registered a service, wrote to its queue and read it, and granted access. After removal the root refused the key.
 
 The copy differs in 20 lines of the root, besides the page. The client's profile was written by hand, because it cannot yet make a key without registering. Missing: a real sign-in service, the Mac player, and people who are asked to approve a key they did not create.
