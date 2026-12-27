@@ -2,67 +2,123 @@
 package tests
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"sync/atomic"
+	"os"
+	"path/filepath"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/Channel-Commons/channel-protocol/reference/client"
-	"github.com/Channel-Commons/channel-protocol/reference/listen"
-	"github.com/Channel-Commons/channel-protocol/reference/network"
 	"github.com/Channel-Commons/channel-protocol/reference/protocol"
 	"github.com/Channel-Commons/channel-protocol/reference/service"
+	"github.com/Channel-Commons/channel-protocol/reference/testbed"
 )
 
-const testNetwork = "example.net"
+const testNetwork = testbed.Network
+
+// bed is where the networks run. CHANNEL_TESTBED is the control address of one
+// somewhere else, and CHANNEL_TESTBED_TOKEN its token. Without it, one runs in
+// this process, with as many copies of each program as CHANNEL_COPIES says.
+var bed = sync.OnceValue(func() *control {
+	if url := os.Getenv("CHANNEL_TESTBED"); url != "" {
+		return &control{url: url, token: os.Getenv("CHANNEL_TESTBED_TOKEN")}
+	}
+	dir, err := os.MkdirTemp("", "channel-bed-")
+	if err != nil {
+		panic(err)
+	}
+	copies, _ := strconv.Atoi(os.Getenv("CHANNEL_COPIES"))
+	cfg := testbed.Config{Open: testbed.Loopback, Copies: copies, Log: quiet(), Store: testbed.Files(dir),
+		Dir: func(name string) string { return filepath.Join(dir, name) }}
+	if copies > 1 {
+		cfg.Store = testbed.Memories()
+	}
+	here := testbed.New(cfg)
+	url, _, err := testbed.Loopback(here.Handler())
+	if err != nil {
+		panic(err)
+	}
+	return &control{url: url, here: here, dir: dir}
+})
+
+type control struct {
+	url, token string
+	here       *testbed.Bed // nil if the bed runs somewhere else
+	dir        string
+}
+
+func (c *control) do(ctx context.Context, name string, in testbed.Command) (out testbed.Answer, err error) {
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return out, err
+	}
+	r, err := http.NewRequestWithContext(ctx, "POST", c.url+"/"+name, bytes.NewReader(raw))
+	if err != nil {
+		return out, err
+	}
+	r.Header.Set("Authorization", "Bearer "+c.token)
+	res, err := http.DefaultClient.Do(r)
+	if err != nil {
+		return out, err
+	}
+	defer res.Body.Close()
+	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+		return out, errors.New(res.Status)
+	}
+	if out.Error != "" {
+		err = errors.New(out.Error)
+	}
+	return out, err
+}
 
 // world is one empty network with its participants.
 type world struct {
 	t       *testing.T
 	ctx     context.Context
 	mcp     bool
-	dir     string
+	id      string
 	stale   time.Duration
 	life    time.Duration
-	assign  bool          // the network assigns URLs
-	through bool          // use a service's own operations through the network
-	device  *atomic.Value // whose device connects, if the network recognises any
+	assign  bool    // the network assigns URLs
+	through bool    // use a service's own operations through the network
+	device  *device // whose device connects, if the network recognises any
 	apps    []string
 	views   []string // services whose views the network offers
 	people  []protocol.Identity
 	closed  bool
-	root    *swap
+	copies  int // of the root, if not what the bed says
 	rootURL string
 	ana     *client.Client // owns the service
 	ben     *client.Client
 	cal     *client.Client
 }
 
-// swap lets a test restart a server at the same URL.
-type swap struct{ h atomic.Value }
+type device struct{ w *world }
 
-type boxed struct{ http.Handler }
-
-func (s *swap) set(h http.Handler) { s.h.Store(boxed{h}) }
-func (s *swap) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	s.h.Load().(boxed).ServeHTTP(w, r)
-}
-
-var stopped = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { panic(http.ErrAbortHandler) })
-
-func serveHTTP(h http.Handler) *httptest.Server {
-	server := httptest.NewUnstartedServer(h)
-	server.Listener = listen.FullClose(server.Listener)
-	server.Start()
-	return server
-}
+func (d *device) Store(identity string) { d.w.do("device", testbed.Command{Text: identity}) }
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+// do gives the bed a command about this world.
+func (w *world) do(name string, in testbed.Command) testbed.Answer {
+	w.t.Helper()
+	in.World = w.id
+	out, err := bed().do(w.ctx, name, in)
+	if err != nil {
+		w.t.Fatalf("test bed, %s: %v", name, err)
+	}
+	return out
+}
 
 // each runs a case over both interfaces, each time from an empty network.
 func each(t *testing.T, name string, run func(w *world)) {
@@ -71,31 +127,59 @@ func each(t *testing.T, name string, run func(w *world)) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			t.Cleanup(cancel)
-			w := &world{t: t, ctx: ctx, mcp: via == "MCP", dir: t.TempDir(), root: &swap{}}
-			server := serveHTTP(w.root)
-			t.Cleanup(func() { server.CloseClientConnections(); server.Close() })
-			w.rootURL = server.URL
-			w.startRoot()
+			w := &world{t: t, ctx: ctx, mcp: via == "MCP"}
+			made := w.do("world", testbed.Command{Options: w.options()})
+			w.id, w.rootURL = made.World, made.URL
+			t.Cleanup(func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				defer cancel()
+				if _, err := bed().do(ctx, "close", testbed.Command{World: w.id}); err != nil {
+					t.Logf("test bed, close: %v", err)
+				}
+			})
 			w.ana, w.ben, w.cal = w.person("ana"), w.person("ben"), w.person("cal")
 			run(w)
 		})
 	}
 }
 
-func (w *world) startRoot() {
-	n, err := network.New(network.Config{Name: testNetwork, URL: w.rootURL, Dir: w.dir, StaleAfter: w.stale, TokenLife: w.life,
-		AllowURL: !w.assign, HTTP: &http.Client{}, Log: quiet(), Apps: w.apps, RenewAgain: 500 * time.Millisecond, Identify: w.identify(), People: w.people, Closed: w.closed, Views: w.views})
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	w.root.set(n.Handler())
+func (w *world) options() testbed.Options {
+	return testbed.Options{StaleAfter: w.stale, TokenLife: w.life, RenewAgain: 500 * time.Millisecond, AssignURL: w.assign,
+		Closed: w.closed, Recognise: w.device != nil, Apps: w.apps, Views: w.views, People: w.people, Copies: w.copies}
 }
 
-func (w *world) identify() func(context.Context, string) (string, error) {
-	if w.device == nil {
-		return nil
-	}
-	return func(context.Context, string) (string, error) { return w.device.Load().(string), nil }
+func (w *world) startRoot() { w.t.Helper(); w.do("root", testbed.Command{Options: w.options()}) }
+
+// play answers requests to a server that the test itself plays, and returns
+// its URL. Given the URL of a stopped service, it answers in its place.
+func (w *world) play(url string, h http.Handler) string {
+	url = w.do("outside", testbed.Command{URL: url}).URL
+	go func() {
+		for w.ctx.Err() == nil {
+			q, err := bed().do(w.ctx, "asked", testbed.Command{World: w.id, URL: url})
+			if err != nil {
+				return // the world has ended
+			}
+			if q.ID == "" {
+				continue
+			}
+			go func() {
+				r, err := http.ReadRequest(bufio.NewReader(bytes.NewReader(q.Raw)))
+				if err != nil {
+					return
+				}
+				got := httptest.NewRecorder()
+				h.ServeHTTP(got, r)
+				var raw bytes.Buffer
+				res := got.Result()
+				res.ContentLength = int64(got.Body.Len())
+				if res.Write(&raw) == nil {
+					_, _ = bed().do(w.ctx, "answer", testbed.Command{World: w.id, URL: url, ID: q.ID, Raw: raw.Bytes()})
+				}
+			}()
+		}
+	}()
+	return url
 }
 
 func (w *world) stranger() *client.Client {
@@ -128,42 +212,33 @@ func text() service.Config {
 }
 
 type running struct {
-	*service.Service
-	url    string
-	dir    string
-	server *swap
-	stop   context.CancelFunc
+	*service.Service // nil if the bed runs somewhere else
+	url              string
+	stop             func()
 }
 
-// start runs a service process without registering it.
+// start runs a service without registering it.
 func (w *world) start(cfg service.Config) *running {
 	w.t.Helper()
-	r := &running{server: &swap{}}
-	r.server.set(stopped)
-	server := serveHTTP(r.server)
-	w.t.Cleanup(func() { server.CloseClientConnections(); server.Close() })
-	r.url, r.dir = server.URL, w.t.TempDir()
+	r := &running{url: w.do("service", testbed.Command{}).URL}
+	r.stop = func() { w.do("stop", testbed.Command{URL: r.url}) }
 	w.run(r, cfg)
-	w.t.Cleanup(func() { r.stop() })
 	return r
 }
 
 func (w *world) run(r *running, cfg service.Config) {
 	w.t.Helper()
-	cfg.Network, cfg.URL, cfg.Dir, cfg.HTTP, cfg.Log = w.rootURL, r.url, r.dir, &http.Client{}, quiet()
-	if cfg.Heartbeat == 0 {
-		cfg.Heartbeat = 200 * time.Millisecond
-	}
-	s, err := service.New(cfg)
-	if err != nil {
+	here := bed().here
+	if cfg.Feeds == nil && cfg.Operations == nil && cfg.Views == nil {
+		w.do("run", testbed.Command{URL: r.url, Service: cfg})
+	} else if here == nil {
+		w.t.Skip("this service has parts written in Go, which only a bed in this process can run")
+	} else if err := here.Find(w.id).Run(r.url, cfg); err != nil {
 		w.t.Fatal(err)
 	}
-	r.Service = s
-	r.server.set(s.Handler())
-	ctx, cancel := context.WithCancel(w.ctx)
-	done := make(chan struct{})
-	go func() { s.Run(ctx); close(done) }()
-	r.stop = func() { cancel(); <-done; r.server.set(stopped) }
+	if here != nil {
+		r.Service = here.Find(w.id).Program(r.url)
+	}
 }
 
 // restart runs the service again from its saved state.

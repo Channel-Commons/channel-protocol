@@ -36,6 +36,27 @@ go test -race -count=1 ./...
 
 `tests` runs each [conformance case](../spec/conformance/README.md) over REST and over MCP. Test names carry the case numbers. `TestDraftNamesEveryField` fails when an operation has a field that [the draft](../spec/draft/messages.md) does not name, or the other way round. `-count=1` is there because Go does not notice a change in the draft. The media cases play in real time and take about 30 seconds. `go test -short ./...` skips them.
 
+The networks of the cases run on a [test bed](testbed/testbed.go), which the cases control over HTTP. By default it's in the same process, with one copy of each program and state in files. It can also run elsewhere, or with several copies that share their state and answer in turn:
+
+```sh
+CHANNEL_COPIES=2 go test -count=1 ./tests
+go run ./cmd/channel-testbed -local 127.0.0.1:8790 -copies 2
+CHANNEL_TESTBED=http://127.0.0.1:8790 go test -count=1 ./tests
+```
+
+By address, the cases that give a service a part written in Go are skipped: STA-7, VIE-3, VIE-9, OPS-8 and OPS-9. Whoever can reach the control address controls the test networks, so never run one beside a network that is in use.
+
+## Keep state somewhere else
+
+A root and a service each keep their state as one value in a [store](store/store.go). The default is a file, for one copy of the program. A program that imports `network` or `service` can set `Store` to one that several copies share, and `Key` to a key that the program can use but not read. With a shared store:
+
+- a change is refused if another copy was first, and is then tried again on the new state
+- each copy looks for changes with every request and every second, so a withdrawal ends streams on all of them within 5 seconds
+- a copy that cannot read the store for 3 seconds ends its streams
+- broadcast items stay in the store for a few seconds, so that every copy can pass them on
+
+The whole state is in memory and is written out on each change. That suits a network of tens of people, not thousands. Clips stay in `Dir`, and a source plays in one place, so a service with either of them runs as one copy.
+
 ## Run it on a Tailscale network
 
 [The guides](guide/README.md) go step by step: [start a network](guide/network.md), [run services in Docker](guide/docker.md), [write a service of your own](guide/service.md) and [connect AI apps](guide/ai-apps.md). `deploy/` holds the files they start from.

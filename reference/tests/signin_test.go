@@ -20,14 +20,15 @@ import (
 // known restarts the root as a network that recognises devices. The next
 // connections come from the device of whoever is stored in w.device.
 func (w *world) known() {
-	describes := serveHTTP(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		id := "http://" + r.Host + r.URL.Path
+	var url atomic.Value
+	describes := w.play("", http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		id := url.Load().(string) + r.URL.Path
 		_ = json.NewEncoder(rw).Encode(map[string]any{"client_id": id, "client_name": "Robot",
 			"redirect_uris": []string{"http://127.0.0.1/callback", "https://robot.example/back"}})
 	}))
-	w.t.Cleanup(describes.Close)
-	w.apps = []string{describes.URL + "/robot.json"}
-	w.device = &atomic.Value{}
+	url.Store(describes)
+	w.apps = []string{describes + "/robot.json"}
+	w.device = &device{w}
 	w.device.Store("ana")
 	w.startRoot()
 }
@@ -493,7 +494,7 @@ func TestSignInDefences(t *testing.T) {
 func (w *world) hostile(answer *atomic.Value) *protocol.Service {
 	r, s := w.serve(text())
 	r.stop()
-	r.server.set(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+	w.play(r.url, http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
 		answer.Load().(func(http.ResponseWriter))(rw)
 	}))
 	return s
@@ -504,6 +505,7 @@ func TestHostileService(t *testing.T) {
 		if !w.mcp {
 			return
 		}
+		w.copies = 1 // because this counts what one root asks
 		w.known()
 		w.serve(theater(w.t, 0))
 		var answer atomic.Value

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +18,7 @@ import (
 	"github.com/Channel-Commons/channel-protocol/reference/protocol"
 	"github.com/Channel-Commons/channel-protocol/reference/rpc"
 	"github.com/Channel-Commons/channel-protocol/reference/service"
+	"github.com/Channel-Commons/channel-protocol/reference/testbed"
 )
 
 // unlit is a channel that no viewer can start.
@@ -49,30 +49,20 @@ func noisy(t *testing.T, seconds string) string {
 	return path
 }
 
-// ended reports when the service has finished with a GET request for a path.
-func ended(r *running, prefix string) <-chan time.Time {
-	done := make(chan time.Time, 1)
-	h := r.Handler()
-	r.server.set(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
-		if q.Method == http.MethodGet && strings.HasPrefix(q.URL.Path, prefix) {
-			defer func() { done <- time.Now() }()
-		}
-		h.ServeHTTP(w, q)
-	}))
-	return done
+// ended notices when the service has finished with a GET request for a path.
+func (w *world) ended(r *running, prefix string) func(within time.Duration) bool {
+	w.do("watch", testbed.Command{URL: r.url, Text: prefix})
+	return func(within time.Duration) bool { return w.do("ended", testbed.Command{URL: r.url, Wait: within}).Yes }
 }
 
 func TestMediaWithdrawal(t *testing.T) {
 	if testing.Short() {
 		t.Skip("media cases run in real time")
 	}
-	within := func(w *world, done <-chan time.Time) {
+	within := func(w *world, done func(time.Duration) bool) {
 		w.t.Helper()
-		start := time.Now()
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			w.t.Fatalf("still sending %v after withdrawal", time.Since(start))
+		if !done(5 * time.Second) {
+			w.t.Fatal("still sending 5 seconds after withdrawal")
 		}
 	}
 	each(t, "MED-9 listener", func(w *world) {
@@ -81,7 +71,7 @@ func TestMediaWithdrawal(t *testing.T) {
 		cfg.Sources["clip"] = media.Config{Input: noisy(w.t, "6"), Loop: true}
 		r, s := w.serve(cfg)
 		c := w.connect(s, "/film", "")
-		done := ended(r, "/film")
+		done := w.ended(r, "/film")
 		res, err := w.ben.Open(w.ctx, s, c.URL)
 		w.code("open", err, "")
 		go func() {
@@ -107,7 +97,7 @@ func TestMediaWithdrawal(t *testing.T) {
 		w.code("pull", err, "")
 		for _, url := range []string{got.Item.URL, got.Item.StreamURL} {
 			w.decide(s, protocol.AccessDecision{Identity: "ben", Channel: "/clips", Right: "read", Decision: "grant"})
-			done := ended(r, "/v1/queue/clips")
+			done := w.ended(r, "/v1/queue/clips")
 			_, err = w.ben.Open(w.ctx, s, url) // opened and never read
 			w.code("open", err, "")
 			time.Sleep(300 * time.Millisecond)
@@ -120,23 +110,22 @@ func TestMediaWithdrawal(t *testing.T) {
 func TestForwardingStaysAtTheService(t *testing.T) {
 	each(t, "ACC-10", func(w *world) {
 		var hits atomic.Int32
-		other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
-		defer other.Close()
+		other := w.play("", http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+		_, host, _ := strings.Cut(other, "://")
 		for name, op := range map[string]protocol.Operation{
-			"userinfo": {Name: "request_access", Method: "POST", Path: "@" + strings.TrimPrefix(other.URL, "http://") + "/x"},
+			"userinfo": {Name: "request_access", Method: "POST", Path: "@" + host + "/x"},
 			"redirect": {Name: "request_access", Method: "POST", Path: "/away"},
 		} {
-			bad := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			bad := w.play("", http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/away" {
-					http.Redirect(rw, r, other.URL+"/x", http.StatusTemporaryRedirect)
+					http.Redirect(rw, r, other+"/x", http.StatusTemporaryRedirect)
 					return
 				}
 				rpc.WriteJSON(rw, http.StatusOK, protocol.Description{Operations: []protocol.Operation{op}})
 			}))
-			defer bad.Close()
 			key := protocol.NewKey()
 			_, err := w.ben.Send(w.ctx, client.NewID(), protocol.Message{Type: "service.register", Body: protocol.MessageBody{
-				Description: "Misleading", URL: bad.URL,
+				Description: "Misleading", URL: bad,
 				Channels: []protocol.Channel{{Name: "a", Description: "a", Path: "/a", Delivery: "broadcast", Stream: "text"}},
 				Consent:  key.Sign(protocol.ConsentKind, protocol.Claims{Key: key.Public(), Audience: testNetwork, Subject: name, Owner: "ben"})}})
 			w.code("register", err, "")
@@ -151,22 +140,8 @@ func TestFailedSave(t *testing.T) {
 	each(t, "SAVE", func(w *world) {
 		r, s := w.serve(text())
 		w.access(w.ben, s, "/answers", "read")
-		locked := func(yes bool) {
-			mode := os.FileMode(0o700)
-			if yes {
-				mode = 0o500
-			}
-			if err := os.Chmod(r.dir, mode); err != nil {
-				w.t.Fatal(err)
-			}
-		}
-		defer locked(false)
+		locked := func(yes bool) { w.do("break", testbed.Command{URL: r.url, Yes: yes}) }
 		locked(true)
-		if probe, err := os.CreateTemp(r.dir, ""); err == nil {
-			probe.Close()
-			locked(false)
-			w.t.Skip("this user can write to a read-only directory")
-		}
 		w.code("write", w.write(w.ana, s, "/questions", "q-1", "hello"), protocol.Unavailable)
 		w.code("retry while still failing", w.write(w.ana, s, "/questions", "q-1", "hello"), protocol.Unavailable)
 		heard := make(chan int, 1)
@@ -181,17 +156,20 @@ func TestFailedSave(t *testing.T) {
 		w.code("publish again", w.ana.Do(w.ctx, s, "publish", say, nil), "")
 		same(w, "the listener heard it once", <-heard, 1)
 		w.code("write again", w.write(w.ana, s, "/questions", "q-1", "hello"), "")
-		raw, err := os.ReadFile(filepath.Join(r.dir, "service.json"))
-		same(w, "saved", err == nil && strings.Contains(string(raw), `"q-1"`), true)
+		w.restart(r, text())
+		got, err := w.pull(w.ana, s, "/questions", 0)
+		w.code("pull", err, "")
+		same(w, "saved", content(got), "hello")
+		got, err = w.pull(w.ana, s, "/questions", 0)
+		w.code("pull again", err, "")
+		same(w, "saved once", content(got), "(none)")
 	})
 }
 
 func TestReplacedRoot(t *testing.T) {
 	each(t, "ROOT", func(w *world) {
 		r, _ := w.serve(text())
-		if err := os.Remove(filepath.Join(w.dir, "network.json")); err != nil {
-			w.t.Fatal(err)
-		}
+		w.do("forget", testbed.Command{})
 		w.startRoot()
 		w.until("the service closes", func() bool { d, err := w.stranger().Describe(w.ctx, r.url); return err == nil && !d.Registered })
 	})

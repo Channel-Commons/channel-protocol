@@ -69,6 +69,8 @@ type state struct {
 	Queue      *queue.Queue        `json:"queue"`
 	Replies    map[string]string   `json:"replies"` // sender and message id to reply
 	Apps       map[string]*signIn  `json:"apps,omitempty"`
+	Asks       map[string]*ask     `json:"asks,omitempty"`  // waiting for a person, by hash
+	Codes      map[string]*ask     `json:"codes,omitempty"` // by hash
 }
 
 type Network struct {
@@ -80,8 +82,6 @@ type Network struct {
 
 	offers  map[string]*offers // by URL
 	clients map[string]*clientInfo
-	asks    map[string]*ask // waiting for a person, by hash
-	codes   map[string]*ask // by hash
 }
 
 func New(cfg Config) (*Network, error) {
@@ -101,7 +101,7 @@ func New(cfg Config) (*Network, error) {
 		cfg.Store = store.File(filepath.Join(cfg.Dir, "network.json"))
 	}
 	n := &Network{cfg: cfg, via: &client.REST{HTTP: client.Direct(cfg.HTTP), Most: maxAnswer},
-		web: client.Direct(&http.Client{}), offers: map[string]*offers{}, clients: map[string]*clientInfo{}, asks: map[string]*ask{}, codes: map[string]*ask{}}
+		web: client.Direct(&http.Client{}), offers: map[string]*offers{}, clients: map[string]*clientInfo{}}
 	for _, p := range cfg.People {
 		if err := protocol.CheckName("id", p.ID); err != nil {
 			return nil, err
@@ -110,7 +110,8 @@ func New(cfg Config) (*Network, error) {
 	var err error
 	n.s, err = store.Keep(cfg.Store, func() state {
 		return state{Identities: map[string]*member{}, Services: map[string]*listing{},
-			Queue: queue.New(protocol.Remove), Replies: map[string]string{}, Apps: map[string]*signIn{}}
+			Queue: queue.New(protocol.Remove), Replies: map[string]string{}, Apps: map[string]*signIn{},
+			Asks: map[string]*ask{}, Codes: map[string]*ask{}}
 	})
 	if err != nil {
 		return nil, err
@@ -162,6 +163,14 @@ func (n *Network) refresh() error {
 		return protocol.Errorf(protocol.Unavailable, "the network cannot read its records now")
 	}
 	return nil
+}
+
+// change runs a change to the state, again if another copy of the root was
+// first.
+func (n *Network) change(run func() error) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return store.Again(run)
 }
 
 // again repeats an operation when another copy of the root changed the state

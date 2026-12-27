@@ -65,7 +65,7 @@ type state struct {
 	Sequences  map[string]int64           `json:"sequences"`
 	Positions  map[string]json.RawMessage `json:"positions,omitempty"` // what each source remembers
 	Published  map[string]queue.Seen      `json:"published"`
-	Recent     map[string][]protocol.Item `json:"recent,omitempty"` // broadcast items that other copies may not have sent yet
+	Recent     map[string][]recent        `json:"recent,omitempty"` // broadcast items that other copies may not have sent yet
 }
 
 type Service struct {
@@ -108,7 +108,7 @@ func New(cfg Config) (*Service, error) {
 	var err error
 	s.st, err = store.Keep(cfg.Store, func() state {
 		return state{Grants: map[string]*protocol.Grant{}, Queues: map[string]*queue.Queue{}, Sequences: map[string]int64{},
-			Published: map[string]queue.Seen{}, Positions: map[string]json.RawMessage{}, Recent: map[string][]protocol.Item{}}
+			Published: map[string]queue.Seen{}, Positions: map[string]json.RawMessage{}, Recent: map[string][]recent{}}
 	})
 	if err != nil {
 		return nil, err
@@ -259,8 +259,8 @@ func (s *Service) Run(ctx context.Context) {
 		}
 		if src, ok := s.sources[c.Source].(*media.Source); ok {
 			go src.Captions(ctx, func(t protocol.Timeline, at float64, text string) {
-				if _, err := s.send(c.Path, protocol.Item{ID: client.NewID(), Writer: s.cfg.Owner, MediaType: "text/plain",
-					Content: text, Timeline: t.ID, MediaTime: &at}, false); err != nil {
+				item := protocol.Item{ID: client.NewID(), Writer: s.cfg.Owner, MediaType: "text/plain", Content: text, Timeline: t.ID, MediaTime: &at}
+				if err := store.Again(func() error { _, err := s.send(c.Path, item, false); return err }); err != nil {
 					s.cfg.Log.Error("caption not sent", "error", err)
 				}
 			})
@@ -341,13 +341,14 @@ func (s *Service) sync(ctx context.Context) bool {
 	if was != s.st.Value.Registered {
 		s.cfg.Log.Info("registration changed", "registered", s.st.Value.Registered, "owner", s.st.Value.Record.Owner)
 	}
-	for path, items := range s.st.Value.Recent { // nothing broadcast is kept
-		if s.st.Value.Recent[path] = fresh(items); len(s.st.Value.Recent[path]) == 0 {
-			delete(s.st.Value.Recent, path)
-		}
+	var old []recent
+	for path := range s.st.Value.Recent { // nothing broadcast is kept
+		old = append(old, s.trim(path, backlog)...)
 	}
 	if err := s.save(); err != nil {
 		s.cfg.Log.Error("state not saved", "error", err)
+	} else {
+		s.discard(old)
 	}
 	return s.st.Value.Registered
 }
@@ -367,6 +368,11 @@ func (s *Service) registered() bool {
 }
 
 func (s *Service) ready() error {
+	s.mu.Lock()
+	if !s.st.Value.Registered { // unless another copy has just learned that it is
+		_ = s.refresh()
+	}
+	s.mu.Unlock()
 	if !s.registered() {
 		return protocol.Errorf(protocol.Unavailable, "%s is not registered on its network", s.cfg.Name)
 	}
@@ -631,6 +637,9 @@ func (s *Service) write(_ context.Context, c *rpc.Caller, in protocol.WriteReque
 		}
 		e.Item.Size = len(raw)
 		e.Blob = "blob-" + client.NewID()
+		if err := os.MkdirAll(s.cfg.Dir, 0o700); err != nil {
+			return out, err
+		}
 		if err := os.WriteFile(filepath.Join(s.cfg.Dir, e.Blob), raw, 0o600); err != nil {
 			return out, err
 		}

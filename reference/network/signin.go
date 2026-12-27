@@ -42,11 +42,15 @@ type signIn struct {
 
 // ask is an app's request while the person decides, and then its code.
 type ask struct {
-	identity, client, name     string
-	redirect, state, challenge string
-	audience                   string
-	until                      time.Time
-	app                        string // set once the code has been used
+	Identity  string    `json:"identity"`
+	Client    string    `json:"client"`
+	Name      string    `json:"name"`
+	Redirect  string    `json:"redirect"`
+	State     string    `json:"state"`
+	Challenge string    `json:"challenge"`
+	Audience  string    `json:"audience"`
+	Until     time.Time `json:"until"`
+	App       string    `json:"app,omitempty"` // set once the code has been used
 }
 
 type clientInfo struct {
@@ -236,56 +240,59 @@ func (n *Network) askPage(w http.ResponseWriter, r *http.Request) {
 		n.page(w, http.StatusBadRequest, page{Title: "This app cannot sign in", Text: err.Error()})
 		return
 	}
-	a := &ask{client: c.ID, name: c.Name, redirect: q.Get("redirect_uri"), state: q.Get("state"), challenge: q.Get("code_challenge")}
+	a := &ask{Client: c.ID, Name: c.Name, Redirect: q.Get("redirect_uri"), State: q.Get("state"), Challenge: q.Get("code_challenge")}
 	refuse := func(code string) {
-		http.Redirect(w, r, n.back(a.redirect, a.state, url.Values{"error": {code}}), http.StatusFound)
+		http.Redirect(w, r, n.back(a.Redirect, a.State, url.Values{"error": {code}}), http.StatusFound)
 	}
 	switch {
 	case q.Get("response_type") != "code":
 		refuse("unsupported_response_type")
 		return
-	case q.Get("code_challenge_method") != "S256" || len(a.challenge) != 43:
+	case q.Get("code_challenge_method") != "S256" || len(a.Challenge) != 43:
 		refuse("invalid_request")
 		return
 	}
 	var ok bool
-	if a.audience, ok = n.audience(q.Get("resource")); !ok {
+	if a.Audience, ok = n.audience(q.Get("resource")); !ok {
 		refuse("invalid_target")
 		return
 	}
-	if a.identity = n.recognise(r); a.identity == "" {
+	if a.Identity = n.recognise(r); a.Identity == "" {
 		n.page(w, http.StatusForbidden, page{Title: "This device is not recognised",
 			Text: "Open this page on a device that the network knows, or ask its operator to add this one."})
 		return
 	}
-	a.until = time.Now().Add(askLife)
+	a.Until = time.Now().Add(askLife)
 	id := rand.Text()
-	n.mu.Lock()
-	waiting, oldest := 0, ""
-	for k, old := range n.asks {
-		if time.Now().After(old.until) {
-			delete(n.asks, k)
-		} else if old.identity == a.identity {
-			waiting++
-			if oldest == "" || old.until.Before(n.asks[oldest].until) {
-				oldest = k
+	name := a.Identity
+	if err := n.change(func() error {
+		asks, waiting, oldest := n.s.Value.Asks, 0, ""
+		for k, old := range asks {
+			if time.Now().After(old.Until) {
+				delete(asks, k)
+			} else if old.Identity == a.Identity {
+				waiting++
+				if oldest == "" || old.Until.Before(asks[oldest].Until) {
+					oldest = k
+				}
 			}
 		}
+		if waiting >= maxAsks {
+			delete(asks, oldest)
+		}
+		asks[hashed(id)] = a
+		if m := n.s.Value.Identities[a.Identity]; m != nil && m.DisplayName != "" {
+			name = m.DisplayName
+		}
+		return n.save()
+	}); err != nil {
+		n.page(w, http.StatusServiceUnavailable, page{Title: "The network cannot do this now", Text: "Try again in a moment."})
+		return
 	}
-	if waiting >= maxAsks {
-		delete(n.asks, oldest)
-	}
-	n.asks[hashed(id)] = a
-	m := n.s.Value.Identities[a.identity]
-	n.mu.Unlock()
-	to, _ := url.Parse(a.redirect)
-	name := m.DisplayName
-	if name == "" {
-		name = m.ID
-	}
-	from, _ := url.Parse(a.client)
-	n.page(w, http.StatusOK, page{Title: "Allow " + a.name + " to use this network as " + name + "?", Ask: id, App: a.name, Network: n.cfg.Name,
-		For: a.audience, From: from.Host, To: to.Host, Return: to.Scheme + "://" + to.Host})
+	to, _ := url.Parse(a.Redirect)
+	from, _ := url.Parse(a.Client)
+	n.page(w, http.StatusOK, page{Title: "Allow " + a.Name + " to use this network as " + name + "?", Ask: id, App: a.Name, Network: n.cfg.Name,
+		For: a.Audience, From: from.Host, To: to.Host, Return: to.Scheme + "://" + to.Host})
 }
 
 // decided handles the person's answer.
@@ -293,28 +300,35 @@ func (n *Network) decided(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	id := r.PostFormValue("ask")
 	identity := n.recognise(r)
-	n.mu.Lock()
-	a := n.asks[hashed(id)]
-	good := a != nil && a.identity == identity && time.Now().Before(a.until) && r.Header.Get("Origin") == n.cfg.URL && n.ownPage(r)
-	if good {
-		delete(n.asks, hashed(id))
+	allowed, code := r.PostFormValue("answer") == "allow", rand.Text()
+	var a *ask
+	if err := n.change(func() error {
+		found := n.s.Value.Asks[hashed(id)]
+		if found == nil || found.Identity != identity || time.Now().After(found.Until) || r.Header.Get("Origin") != n.cfg.URL || !n.ownPage(r) {
+			a = nil
+			return nil
+		}
+		a = found
+		delete(n.s.Value.Asks, hashed(id))
+		if allowed {
+			a.Until = time.Now().Add(codeLife)
+			n.s.Value.Codes[hashed(code)] = a
+		}
+		return n.save()
+	}); err != nil {
+		n.page(w, http.StatusServiceUnavailable, page{Title: "The network cannot do this now", Text: "Try again in a moment."})
+		return
 	}
-	n.mu.Unlock()
-	if !good {
+	if a == nil {
 		n.page(w, http.StatusBadRequest, page{Title: "This request is no longer valid", Text: "Start again from the app."})
 		return
 	}
-	if r.PostFormValue("answer") != "allow" {
-		http.Redirect(w, r, n.back(a.redirect, a.state, url.Values{"error": {"access_denied"}}), http.StatusSeeOther)
+	if !allowed {
+		http.Redirect(w, r, n.back(a.Redirect, a.State, url.Values{"error": {"access_denied"}}), http.StatusSeeOther)
 		return
 	}
-	code := rand.Text()
-	a.until = time.Now().Add(codeLife)
-	n.mu.Lock()
-	n.codes[hashed(code)] = a
-	n.mu.Unlock()
-	n.cfg.Log.Info("app allowed", "app", a.name, "identity", a.identity, "for", a.audience)
-	http.Redirect(w, r, n.back(a.redirect, a.state, url.Values{"code": {code}}), http.StatusSeeOther)
+	n.cfg.Log.Info("app allowed", "app", a.Name, "identity", a.Identity, "for", a.Audience)
+	http.Redirect(w, r, n.back(a.Redirect, a.State, url.Values{"code": {code}}), http.StatusSeeOther)
 }
 
 // appToken exchanges a code or a renewal token for a token.
@@ -334,43 +348,38 @@ func (n *Network) appToken(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if err := n.refresh(); err != nil {
-		rpc.WriteError(w, err)
-		return
-	}
-	var s *signIn
-	apps := len(n.s.Value.Apps)
-	switch f.Get("grant_type") {
-	case "authorization_code":
-		s = n.redeem(f, asked)
-	case "refresh_token":
-		s = n.renew(f, asked)
-	default:
+	use := map[string]func(url.Values, string) *signIn{"authorization_code": n.redeem, "refresh_token": n.renew}[f.Get("grant_type")]
+	if use == nil {
 		refuse("unsupported_grant_type")
 		return
 	}
-	if s == nil {
-		if len(n.s.Value.Apps) != apps { // the refusal ended a sign-in
-			if err := n.save(); err != nil {
-				n.cfg.Log.Error("state not saved", "error", err)
-			}
-		}
-		refuse("invalid_grant")
-		return
-	}
-	now := time.Now().UTC()
-	s.Used = now
 	next := rand.Text() + rand.Text()
-	s.Renewals[hashed(next)] = time.Time{}
-	if err := n.save(); err != nil {
+	var t protocol.TokenResult
+	var s *signIn
+	if err := n.change(func() (err error) {
+		if err := n.refresh(); err != nil {
+			return err
+		}
+		apps, codes := len(n.s.Value.Apps), len(n.s.Value.Codes)
+		if s = use(f, asked); s == nil {
+			if len(n.s.Value.Apps) != apps || len(n.s.Value.Codes) != codes { // the refusal ended something
+				return n.save()
+			}
+			return nil
+		}
+		s.Used = time.Now().UTC()
+		s.Renewals[hashed(next)] = time.Time{}
+		if err := n.save(); err != nil {
+			return err
+		}
+		t, err = n.mint(&rpc.Caller{Identity: s.Identity, App: s.Name, SignIn: s.ID}, s.For, "")
+		return err
+	}); err != nil {
 		rpc.WriteError(w, err)
 		return
 	}
-	t, err := n.mint(&rpc.Caller{Identity: s.Identity, App: s.Name, SignIn: s.ID}, s.For, "")
-	if err != nil {
-		rpc.WriteError(w, err)
+	if s == nil {
+		refuse("invalid_grant")
 		return
 	}
 	rpc.WriteJSON(w, http.StatusOK, map[string]any{"access_token": t.Token, "token_type": "Bearer",
@@ -381,27 +390,27 @@ func (n *Network) appToken(w http.ResponseWriter, r *http.Request) {
 // The lock must be held.
 func (n *Network) redeem(f url.Values, asked string) *signIn {
 	key := hashed(f.Get("code"))
-	a := n.codes[key]
+	a := n.s.Value.Codes[key]
 	if a == nil {
 		return nil
 	}
-	if a.app != "" {
-		n.cfg.Log.Warn("a code was used again, so the app's sign-in ended", "app", a.name)
-		delete(n.s.Value.Apps, a.app)
-		delete(n.codes, key)
+	if a.App != "" {
+		n.cfg.Log.Warn("a code was used again, so the app's sign-in ended", "app", a.Name)
+		delete(n.s.Value.Apps, a.App)
+		delete(n.s.Value.Codes, key)
 		return nil
 	}
 	sum := sha256.Sum256([]byte(f.Get("code_verifier")))
 	proof := base64.RawURLEncoding.EncodeToString(sum[:])
-	if time.Now().After(a.until) || f.Get("client_id") != a.client || f.Get("redirect_uri") != a.redirect ||
-		asked != "" && asked != a.audience || subtle.ConstantTimeCompare([]byte(proof), []byte(a.challenge)) != 1 {
-		delete(n.codes, key)
+	if time.Now().After(a.Until) || f.Get("client_id") != a.Client || f.Get("redirect_uri") != a.Redirect ||
+		asked != "" && asked != a.Audience || subtle.ConstantTimeCompare([]byte(proof), []byte(a.Challenge)) != 1 {
+		delete(n.s.Value.Codes, key)
 		return nil
 	}
 	now := time.Now().UTC()
-	for k, old := range n.codes {
-		if now.After(old.until.Add(time.Hour)) {
-			delete(n.codes, k)
+	for k, old := range n.s.Value.Codes {
+		if now.After(old.Until.Add(time.Hour)) {
+			delete(n.s.Value.Codes, k)
 		}
 	}
 	for id, old := range n.s.Value.Apps {
@@ -409,9 +418,9 @@ func (n *Network) redeem(f url.Values, asked string) *signIn {
 			delete(n.s.Value.Apps, id)
 		}
 	}
-	s := &signIn{Identity: a.identity, Renewals: map[string]time.Time{},
-		App: protocol.App{ID: strings.ToLower(rand.Text()[:12]), Name: a.name, Client: a.client, For: a.audience, Allowed: now, Used: now}}
-	a.app = s.ID
+	s := &signIn{Identity: a.Identity, Renewals: map[string]time.Time{},
+		App: protocol.App{ID: strings.ToLower(rand.Text()[:12]), Name: a.Name, Client: a.Client, For: a.Audience, Allowed: now, Used: now}}
+	a.App = s.ID
 	n.s.Value.Apps[s.ID] = s
 	return s
 }

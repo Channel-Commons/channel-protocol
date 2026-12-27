@@ -206,6 +206,9 @@ func TestOwnQueues(t *testing.T) {
 	t.Parallel()
 	each(t, "own queues", func(w *world) {
 		r, s := w.serve(text())
+		if r.Service == nil {
+			w.t.Skip("this uses the program from Go")
+		}
 		type took struct {
 			item protocol.Item
 			err  error

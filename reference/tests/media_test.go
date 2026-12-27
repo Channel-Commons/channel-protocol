@@ -40,6 +40,9 @@ func TestMain(m *testing.M) {
 	if path, err := program(); err == nil {
 		os.RemoveAll(filepath.Dir(path))
 	}
+	if dir := bed().dir; dir != "" { // a bed in this process
+		os.RemoveAll(dir)
+	}
 	os.Exit(code)
 }
 

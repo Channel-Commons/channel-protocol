@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Channel-Commons/channel-protocol/reference/client"
 	"github.com/Channel-Commons/channel-protocol/reference/media"
 	"github.com/Channel-Commons/channel-protocol/reference/protocol"
 	"github.com/Channel-Commons/channel-protocol/reference/queue"
@@ -22,7 +23,8 @@ const (
 	backlog      = 64               // text items a listener may fall behind
 	writeTimeout = 15 * time.Second // for one write to a listener
 	keepAlive    = 15 * time.Second
-	publishedCap = 10000 // after this many, forget the ids of old items
+	shortItem    = 4 << 10 // bytes of a broadcast item to keep with the state
+	publishedCap = 10000   // after this many, forget the ids of old items
 	remember     = 24 * time.Hour
 )
 
@@ -81,26 +83,63 @@ func (s *Service) send(path string, item protocol.Item, retried bool) (protocol.
 		queue.Remember(seen, digest, item)
 		item.Writer, _, _ = strings.Cut(item.Writer, " ")
 	}
+	var old []recent
 	if s.st.Shared() {
-		s.st.Value.Recent[path] = append(fresh(s.st.Value.Recent[path]), item)
-	}
-	if err := s.save(); err != nil {
+		kept := recent{Item: item}
+		if len(item.Content) > shortItem {
+			kept.Content, kept.Long = "", "item-"+client.NewID()
+			if err := s.cfg.Store.Put(kept.Long, []byte(item.Content)); err != nil {
+				return protocol.Item{}, err
+			}
+		}
+		old = s.trim(path, backlog-1)
+		s.st.Value.Recent[path] = append(s.st.Value.Recent[path], kept)
+		if err := s.save(); err != nil {
+			s.discard([]recent{kept})
+			return protocol.Item{}, err
+		}
+	} else if err := s.save(); err != nil {
 		return protocol.Item{}, err
 	}
+	s.discard(old)
 	s.offer(path, item)
 	item.Content = ""
 	return item, nil
 }
 
-// fresh drops the items that every copy has seen or is too late for.
-func fresh(items []protocol.Item) []protocol.Item {
-	if len(items) >= backlog {
-		items = items[len(items)-backlog+1:]
+// recent is a broadcast item that other copies of the service may still have
+// to pass on.
+type recent struct {
+	protocol.Item
+	Long string `json:"long,omitempty"` // where its content is, if it is long
+}
+
+// trim forgets the items on a channel that every copy has seen or is too late
+// for, and returns them. The lock must be held.
+func (s *Service) trim(path string, most int) []recent {
+	items := s.st.Value.Recent[path]
+	n := max(0, len(items)-most)
+	for n < len(items) && time.Since(items[n].WrittenAt) > 3*unread {
+		n++
 	}
-	for len(items) > 0 && time.Since(items[0].WrittenAt) > 3*unread {
-		items = items[1:]
+	if n == len(items) {
+		delete(s.st.Value.Recent, path)
+	} else {
+		s.st.Value.Recent[path] = slices.Clone(items[n:])
 	}
-	return slices.Clone(items)
+	return items[:n]
+}
+
+// discard removes the content of items that nobody needs any more.
+func (s *Service) discard(items []recent) {
+	for _, item := range items {
+		if item.Long == "" {
+			continue
+		}
+		if err := s.cfg.Store.Remove(item.Long); err != nil {
+			s.cfg.Log.Warn("old item not removed", "error", err)
+		}
+	}
 }
 
 // offer gives the listeners on this copy an item that they do not have yet.
@@ -128,8 +167,23 @@ func (s *Service) offer(path string, item protocol.Item) {
 // who wait for a queue.
 func (s *Service) deliver() {
 	for path, items := range s.st.Value.Recent {
-		for _, item := range items {
-			s.offer(path, item)
+		for _, r := range items {
+			wanted := false
+			for l := range s.listeners[path] {
+				wanted = wanted || l.after < r.Sequence
+			}
+			if !wanted {
+				continue
+			}
+			if r.Long != "" {
+				raw, err := s.cfg.Store.Get(r.Long)
+				if err != nil {
+					s.cfg.Log.Warn("item not passed on", "error", err)
+					continue // the next one ends the listeners that missed it
+				}
+				r.Content = string(raw)
+			}
+			s.offer(path, r.Item)
 		}
 	}
 	for path := range s.st.Value.Queues {

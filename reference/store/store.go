@@ -3,6 +3,7 @@
 package store
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +27,12 @@ type Store interface {
 	Version() (string, error)
 	// Save replaces the given version, or returns ErrChanged.
 	Save(raw []byte, was string) (version string, err error)
+
+	// Put, Get and Remove keep bytes that are too long for the value, under a
+	// name. A shared store may forget them after an hour.
+	Put(name string, raw []byte) error
+	Get(name string) ([]byte, error)
+	Remove(name string) error
 }
 
 // File is a store in one file, replaced atomically. One program uses it.
@@ -41,9 +48,24 @@ func (f File) Load() ([]byte, string, error) {
 	return raw, "", err
 }
 
+func (f File) beside(name string) string { return filepath.Join(filepath.Dir(string(f)), name) }
+
+func (f File) Put(name string, raw []byte) error {
+	if err := os.MkdirAll(filepath.Dir(string(f)), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(f.beside(name), raw, 0o600)
+}
+func (f File) Get(name string) ([]byte, error) { return os.ReadFile(f.beside(name)) }
+func (f File) Remove(name string) error        { return os.Remove(f.beside(name)) }
+
 // Save writes so that a crash leaves either the old or the new file.
 func (f File) Save(raw []byte, _ string) (string, error) {
 	path := string(f)
+	var lines bytes.Buffer
+	if err := json.Indent(&lines, raw, "", " "); err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", err
 	}
@@ -52,7 +74,7 @@ func (f File) Save(raw []byte, _ string) (string, error) {
 		return "", err
 	}
 	defer os.Remove(t.Name())
-	_, err = t.Write(raw)
+	_, err = t.Write(lines.Bytes())
 	if err == nil {
 		err = t.Sync()
 	}
@@ -76,7 +98,7 @@ func Load(path string, v any) error {
 
 // Save writes v to a file.
 func Save(path string, v any) error {
-	raw, err := json.MarshalIndent(v, "", " ")
+	raw, err := json.Marshal(v)
 	if err == nil {
 		_, err = File(path).Save(raw, "")
 	}
@@ -149,7 +171,7 @@ func (k *Kept[T]) Save() error {
 	if k.lost {
 		return errors.Join(errors.New("the saved state is not known"), k.Refresh())
 	}
-	raw, err := json.MarshalIndent(k.Value, "", " ")
+	raw, err := json.Marshal(k.Value)
 	if err != nil {
 		return errors.Join(err, k.load())
 	}

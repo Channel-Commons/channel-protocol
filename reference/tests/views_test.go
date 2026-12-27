@@ -284,7 +284,7 @@ func TestViewRules(t *testing.T) {
 		good := "<!doctype html>" + prefixTag
 		r, bad := w.serve(text())
 		r.stop()
-		r.server.set(http.HandlerFunc(func(rw http.ResponseWriter, q *http.Request) {
+		w.play(r.url, http.HandlerFunc(func(rw http.ResponseWriter, q *http.Request) {
 			html := func(page string) {
 				rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 				_, _ = rw.Write([]byte(page))

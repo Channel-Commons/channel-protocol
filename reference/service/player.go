@@ -201,8 +201,9 @@ func (s *Service) follow(ctx context.Context, name string, r media.Reporter) {
 			if c.Stream != protocol.Text || c.Delivery != protocol.Broadcast || s.sources[c.Source] != media.Feed(r) {
 				continue
 			}
-			if _, err := s.send(c.Path, protocol.Item{ID: client.NewID(), Writer: s.cfg.Owner, MediaType: "application/json", Content: last,
-				Timeline: now.Timeline, MediaTime: now.MediaTime}, false); err != nil {
+			item := protocol.Item{ID: client.NewID(), Writer: s.cfg.Owner, MediaType: "application/json", Content: last,
+				Timeline: now.Timeline, MediaTime: now.MediaTime}
+			if err := store.Again(func() error { _, err := s.send(c.Path, item, false); return err }); err != nil {
 				s.cfg.Log.Error("status not sent", "error", err)
 			}
 		}
