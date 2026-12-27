@@ -21,6 +21,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/Channel-Commons/channel-protocol/reference/protocol"
+	"github.com/Channel-Commons/channel-protocol/reference/store"
 )
 
 const maxBody = 32 << 20
@@ -161,6 +162,9 @@ func (s *Server) call(ctx context.Context, op *Op, h http.Header, raw json.RawMe
 		return nil, err
 	}
 	out, err := op.run(ctx, caller, raw)
+	if errors.Is(err, store.ErrChanged) {
+		err = protocol.Errorf(protocol.Unavailable, "too much changes at once. Try again")
+	}
 	if err != nil {
 		var known *protocol.Error
 		if !errors.As(err, &known) {

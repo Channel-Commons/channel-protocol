@@ -44,6 +44,8 @@ go run ./cmd/channel-testbed -local 127.0.0.1:8790 -copies 2
 CHANNEL_TESTBED=http://127.0.0.1:8790 go test -count=1 ./tests
 ```
 
+`CHANNEL_COPIES` also turns on two cases in which one copy stops while others read, write and listen. For a bed elsewhere it only says how many copies that bed has. A bed elsewhere gets the videos that it plays from the tests, and needs ffmpeg for them.
+
 By address, the cases that give a service a part written in Go are skipped: STA-7, VIE-3, VIE-9, OPS-8 and OPS-9. Whoever can reach the control address controls the test networks, so never run one beside a network that is in use.
 
 ## Keep state somewhere else

@@ -341,6 +341,10 @@ func (n *Network) write(_ context.Context, c *rpc.Caller, in protocol.WriteReque
 		l.Seen = time.Now().UTC()
 		return protocol.ItemResult{Item: protocol.Item{ID: in.ID, Writer: l.Name, WrittenAt: l.Seen}}, n.save()
 	}
+	if n.cfg.Closed && c.Identity == "" {
+		// Nothing that a stranger sends can succeed here, so nothing of it is kept.
+		return out, protocol.Errorf(protocol.AccessDenied, "this network does not accept new identities with a key. Its operator adds people")
+	}
 	digest := queue.Digest(in.Content)
 	old, err := queue.Retry(n.s.Value.Queue.Seen, c.Key, in.ID, digest)
 	if err != nil {

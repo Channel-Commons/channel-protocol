@@ -2,6 +2,7 @@ package tests
 
 import (
 	"context"
+	"crypto/tls"
 	"net"
 	"net/http"
 	"net/url"
@@ -142,12 +143,19 @@ func TestBroadcast(t *testing.T) {
 		w.access(w.cal, s, "/answers", "read")
 		// cal opens the stream and never reads it.
 		u, _ := url.Parse(s.URL)
-		conn, err := net.Dial("tcp", u.Host)
+		at := u.Host
+		if u.Port() == "" {
+			at += ":https"
+		}
+		conn, err := net.Dial("tcp", at)
 		if err != nil {
 			w.t.Fatal(err)
 		}
 		defer conn.Close()
 		_ = conn.(*net.TCPConn).SetReadBuffer(1024)
+		if u.Scheme == "https" {
+			conn = tls.Client(conn, &tls.Config{ServerName: u.Hostname()})
+		}
 		r, _ := http.NewRequest("GET", s.URL+"/answers", nil)
 		r.Header.Set("Authorization", "Bearer "+token)
 		_ = r.Write(conn)
@@ -157,7 +165,8 @@ func TestBroadcast(t *testing.T) {
 		big := strings.Repeat("x", 50_000)
 		for i := range n {
 			w.code("publish", w.ana.Do(w.ctx, s, "publish", protocol.PublishRequest{Channel: "/answers", ID: client.NewID(), Content: big}, nil), "")
-			if took := time.Since(start); took > 15*time.Second {
+			// A listener that never reads would hold the sender for good. A distant network is only slow.
+			if took := time.Since(start); took > 30*time.Second {
 				w.t.Fatalf("the sender was held up: %d items in %v", i, took)
 			}
 		}

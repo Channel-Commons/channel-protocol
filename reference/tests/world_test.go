@@ -8,17 +8,20 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/Channel-Commons/channel-protocol/reference/client"
+	"github.com/Channel-Commons/channel-protocol/reference/media"
 	"github.com/Channel-Commons/channel-protocol/reference/protocol"
 	"github.com/Channel-Commons/channel-protocol/reference/service"
 	"github.com/Channel-Commons/channel-protocol/reference/testbed"
@@ -226,9 +229,60 @@ func (w *world) start(cfg service.Config) *running {
 	return r
 }
 
+// lend gives a bed somewhere else the files that sources play.
+func (w *world) lend(sources map[string]media.Config) map[string]media.Config {
+	lent := map[string]media.Config{}
+	for name, src := range sources {
+		for _, at := range []*string{&src.Input, &src.Folder} {
+			if *at == "" || strings.Contains(*at, "://") {
+				continue
+			}
+			sent, _ := files.LoadOrStore(*at, sync.OnceValues(func() (string, error) { return send(*at) }))
+			path, err := sent.(func() (string, error))()
+			if err != nil {
+				w.t.Fatalf("test bed, file: %v", err)
+			}
+			*at = path
+		}
+		lent[name] = src
+	}
+	return lent
+}
+
+var files sync.Map // path here to a function that returns the path there
+
+// send copies a file, or everything in a folder, and returns its path there.
+func send(at string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	base := filepath.Dir(at)
+	there := ""
+	err := filepath.WalkDir(at, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		name, _ := filepath.Rel(base, path)
+		out, err := bed().do(ctx, "file", testbed.Command{Text: filepath.ToSlash(name), Raw: raw})
+		inside, _ := filepath.Rel(at, path)
+		there = strings.TrimSuffix(strings.TrimSuffix(out.Text, filepath.ToSlash(inside)), "/")
+		if inside == "." {
+			there = out.Text
+		}
+		return err
+	})
+	return there, err
+}
+
 func (w *world) run(r *running, cfg service.Config) {
 	w.t.Helper()
 	here := bed().here
+	if here == nil {
+		cfg.Sources = w.lend(cfg.Sources)
+	}
 	if cfg.Feeds == nil && cfg.Operations == nil && cfg.Views == nil {
 		w.do("run", testbed.Command{URL: r.url, Service: cfg})
 	} else if here == nil {

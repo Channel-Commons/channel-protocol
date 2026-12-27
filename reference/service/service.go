@@ -207,6 +207,16 @@ func (s *Service) key() protocol.Key {
 
 func (s *Service) save() error { return s.st.Save() }
 
+// tidy saves what the next heartbeat would find out again. So it does not
+// matter if another copy was first.
+func (s *Service) tidy() bool {
+	err := s.save()
+	if err != nil && !errors.Is(err, store.ErrChanged) {
+		s.cfg.Log.Error("state not saved", "error", err)
+	}
+	return err == nil
+}
+
 // unread is how long a copy may go on without reading the shared state. After
 // that it cannot know who still has access.
 const unread = 3 * time.Second
@@ -300,9 +310,7 @@ func (s *Service) sync(ctx context.Context) bool {
 	s.mu.Lock()
 	if s.st.Value.Network.Key == "" {
 		s.st.Value.Network = d.Network
-		if err := s.save(); err != nil {
-			s.cfg.Log.Error("state not saved", "error", err)
-		}
+		s.tidy()
 	}
 	replaced := s.st.Value.Network.Key != d.Network.Key || s.st.Value.Network.Name != d.Network.Name
 	if !replaced {
@@ -312,9 +320,7 @@ func (s *Service) sync(ctx context.Context) bool {
 	if replaced {
 		s.mu.Lock()
 		s.st.Value.Registered = false
-		if err := s.save(); err != nil {
-			s.cfg.Log.Error("state not saved", "error", err)
-		}
+		s.tidy()
 		s.mu.Unlock()
 		s.cfg.Log.Error("the network root has another name or key than before, so its identities cannot be checked. " +
 			"If the network was replaced on purpose, delete this service's state and register it again")
@@ -346,11 +352,7 @@ func (s *Service) sync(ctx context.Context) bool {
 	for path := range s.st.Value.Recent { // nothing broadcast is kept
 		old = append(old, s.trim(path, backlog)...)
 	}
-	if err := s.save(); errors.Is(err, store.ErrChanged) {
-		// Another copy was first. This is tidying, and the next heartbeat does it.
-	} else if err != nil {
-		s.cfg.Log.Error("state not saved", "error", err)
-	} else {
+	if s.tidy() {
 		s.discard(old)
 	}
 	return s.st.Value.Registered

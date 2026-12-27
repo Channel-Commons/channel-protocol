@@ -474,8 +474,14 @@ func TestSignInDefences(t *testing.T) {
 		d, err := w.stranger().Describe(w.ctx, w.rootURL)
 		w.code("describe", err, "")
 		same(w, "ways", d.Network.Identification, []string{"connection", "oauth"})
-		_, err = w.stranger().Send(w.ctx, client.NewID(), protocol.Message{Type: "identity.register", Body: protocol.MessageBody{ID: "eve"}})
+		eve := w.stranger()
+		_, err = eve.Send(w.ctx, client.NewID(), protocol.Message{Type: "identity.register", Body: protocol.MessageBody{ID: "eve"}})
 		w.code("a new key", err, protocol.AccessDenied)
+		_, err = eve.Send(w.ctx, client.NewID(), protocol.Message{Type: "service.withdraw", Body: protocol.MessageBody{Name: "helpdesk"}})
+		w.code("anything else", err, protocol.AccessDenied)
+		var kept protocol.ItemList
+		w.code("replies", eve.Root(w.ctx, "inspect_queue", protocol.InspectRequest{Channel: "/"}, &kept), "")
+		same(w, "nothing is kept for a stranger", len(kept.Items), 0)
 	})
 	each(t, "another page cannot use up the questions", func(w *world) {
 		w.known()

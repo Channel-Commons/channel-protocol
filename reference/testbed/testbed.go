@@ -18,6 +18,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -39,7 +41,8 @@ type Config struct {
 	// Store returns the place for the state of one program. The same name
 	// always means the same place. Each copy of a program asks for its own.
 	Store func(name string) store.Store
-	// Dir returns a directory for the clips of one service.
+	// Dir returns a directory for the clips of one service, or for files to
+	// play.
 	Dir func(name string) string
 	// Key signs for the networks. By default each makes its own.
 	Key protocol.Signer
@@ -438,9 +441,9 @@ type Command struct {
 
 // Answer is what the bed answers.
 type Answer struct {
-	World, URL, ID, Error string
-	Raw                   []byte
-	Yes                   bool
+	World, URL, ID, Text, Error string
+	Raw                         []byte
+	Yes                         bool
 }
 
 // Handler serves the control address. Each request is POST /NAME with JSON.
@@ -470,6 +473,10 @@ func (b *Bed) Handler() http.Handler {
 }
 
 func (b *Bed) do(ctx context.Context, name string, in Command) (out Answer, err error) {
+	if name == "file" {
+		out.Text, err = b.file(in.Text, in.Raw)
+		return out, err
+	}
 	if name == "world" {
 		w, err := b.World(in.Options)
 		if err != nil {
@@ -510,6 +517,18 @@ func (b *Bed) do(ctx context.Context, name string, in Command) (out Answer, err 
 		err = fmt.Errorf("unknown command %q", name)
 	}
 	return out, err
+}
+
+// file keeps a file that a service is to play, and returns its path here.
+func (b *Bed) file(name string, raw []byte) (string, error) {
+	if !filepath.IsLocal(name) {
+		return "", errors.New("the name of a file must stay inside the bed's folder")
+	}
+	path := filepath.Join(b.cfg.Dir("files"), name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", err
+	}
+	return path, os.WriteFile(path, raw, 0o600)
 }
 
 // play passes a request to the test, or its answer back.
