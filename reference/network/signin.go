@@ -75,7 +75,7 @@ func (n *Network) recognise(r *http.Request) string {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.s.Identities[id] == nil {
+	if n.refresh() != nil || n.s.Value.Identities[id] == nil {
 		return ""
 	}
 	return id
@@ -199,7 +199,7 @@ func (n *Network) audience(resource string) (string, bool) {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	for _, l := range n.s.Services {
+	for _, l := range n.s.Value.Services {
 		if !l.Withdrawn && l.URL == resource {
 			return l.Address, true
 		}
@@ -276,7 +276,7 @@ func (n *Network) askPage(w http.ResponseWriter, r *http.Request) {
 		delete(n.asks, oldest)
 	}
 	n.asks[hashed(id)] = a
-	m := n.s.Identities[a.identity]
+	m := n.s.Value.Identities[a.identity]
 	n.mu.Unlock()
 	to, _ := url.Parse(a.redirect)
 	name := m.DisplayName
@@ -336,8 +336,12 @@ func (n *Network) appToken(w http.ResponseWriter, r *http.Request) {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if err := n.refresh(); err != nil {
+		rpc.WriteError(w, err)
+		return
+	}
 	var s *signIn
-	apps := len(n.s.Apps)
+	apps := len(n.s.Value.Apps)
 	switch f.Get("grant_type") {
 	case "authorization_code":
 		s = n.redeem(f, asked)
@@ -348,7 +352,7 @@ func (n *Network) appToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s == nil {
-		if len(n.s.Apps) != apps { // the refusal ended a sign-in
+		if len(n.s.Value.Apps) != apps { // the refusal ended a sign-in
 			if err := n.save(); err != nil {
 				n.cfg.Log.Error("state not saved", "error", err)
 			}
@@ -364,7 +368,11 @@ func (n *Network) appToken(w http.ResponseWriter, r *http.Request) {
 		rpc.WriteError(w, err)
 		return
 	}
-	t := n.mint(&rpc.Caller{Identity: s.Identity, App: s.Name, SignIn: s.ID}, s.For, "")
+	t, err := n.mint(&rpc.Caller{Identity: s.Identity, App: s.Name, SignIn: s.ID}, s.For, "")
+	if err != nil {
+		rpc.WriteError(w, err)
+		return
+	}
 	rpc.WriteJSON(w, http.StatusOK, map[string]any{"access_token": t.Token, "token_type": "Bearer",
 		"expires_in": int(time.Until(t.ExpiresAt).Seconds()), "refresh_token": next})
 }
@@ -379,7 +387,7 @@ func (n *Network) redeem(f url.Values, asked string) *signIn {
 	}
 	if a.app != "" {
 		n.cfg.Log.Warn("a code was used again, so the app's sign-in ended", "app", a.name)
-		delete(n.s.Apps, a.app)
+		delete(n.s.Value.Apps, a.app)
 		delete(n.codes, key)
 		return nil
 	}
@@ -396,15 +404,15 @@ func (n *Network) redeem(f url.Values, asked string) *signIn {
 			delete(n.codes, k)
 		}
 	}
-	for id, old := range n.s.Apps {
+	for id, old := range n.s.Value.Apps {
 		if now.Sub(old.Used) > appUnused {
-			delete(n.s.Apps, id)
+			delete(n.s.Value.Apps, id)
 		}
 	}
 	s := &signIn{Identity: a.identity, Renewals: map[string]time.Time{},
 		App: protocol.App{ID: strings.ToLower(rand.Text()[:12]), Name: a.name, Client: a.client, For: a.audience, Allowed: now, Used: now}}
 	a.app = s.ID
-	n.s.Apps[s.ID] = s
+	n.s.Value.Apps[s.ID] = s
 	return s
 }
 
@@ -413,7 +421,7 @@ func (n *Network) redeem(f url.Values, asked string) *signIn {
 // that someone copied it. The lock must be held.
 func (n *Network) renew(f url.Values, asked string) *signIn {
 	key := hashed(f.Get("refresh_token"))
-	for id, s := range n.s.Apps {
+	for id, s := range n.s.Value.Apps {
 		used, ok := s.Renewals[key]
 		if !ok {
 			continue
@@ -422,12 +430,12 @@ func (n *Network) renew(f url.Values, asked string) *signIn {
 		switch {
 		case f.Get("client_id") != s.Client || asked != "" && asked != s.For:
 			return nil
-		case n.s.Identities[s.Identity] == nil || now.Sub(s.Used) > appUnused:
-			delete(n.s.Apps, id)
+		case n.s.Value.Identities[s.Identity] == nil || now.Sub(s.Used) > appUnused:
+			delete(n.s.Value.Apps, id)
 			return nil
 		case !used.IsZero() && now.Sub(used) > n.cfg.RenewAgain:
 			n.cfg.Log.Warn("an old renewal token was used, so the app's sign-in ended", "app", s.Name, "identity", s.Identity)
-			delete(n.s.Apps, id)
+			delete(n.s.Value.Apps, id)
 			return nil
 		}
 		if used.IsZero() {
@@ -450,7 +458,7 @@ func (n *Network) listApps(_ context.Context, c *rpc.Caller, _ protocol.Empty) (
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	for _, s := range n.s.Apps {
+	for _, s := range n.s.Value.Apps {
 		if s.Identity == c.Identity {
 			out.Apps = append(out.Apps, s.App)
 		}
@@ -465,11 +473,11 @@ func (n *Network) removeApp(_ context.Context, c *rpc.Caller, in protocol.AppReq
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	s := n.s.Apps[in.App]
+	s := n.s.Value.Apps[in.App]
 	if s == nil || s.Identity != c.Identity {
 		return protocol.AppList{}, protocol.Errorf(protocol.NotFound, "you have not allowed an app %s", in.App)
 	}
-	delete(n.s.Apps, in.App)
+	delete(n.s.Value.Apps, in.App)
 	n.cfg.Log.Info("app removed", "app", s.Name, "identity", s.Identity)
 	return protocol.AppList{Apps: []protocol.App{s.App}}, n.save()
 }

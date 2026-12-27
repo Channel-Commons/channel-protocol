@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,13 +47,13 @@ func (s *Service) publish(_ context.Context, c *rpc.Caller, in protocol.PublishR
 	return protocol.ItemResult{Item: item}, err
 }
 
-// send numbers an item and offers it to every listener without waiting. The
-// ids of items that a sender may retry are remembered.
+// send numbers an item, saves that, and offers it to every listener without
+// waiting. The ids of items that a sender may retry are remembered.
 func (s *Service) send(path string, item protocol.Item, retried bool) (protocol.Item, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	digest := queue.Digest(item.Content)
-	seen := s.st.Published
+	seen := s.st.Value.Published
 	if retried {
 		item.Writer += " " + path // ids are per channel
 		old, err := queue.Retry(seen, item.Writer, item.ID, digest)
@@ -65,8 +66,8 @@ func (s *Service) send(path string, item protocol.Item, retried bool) (protocol.
 			return found, s.save() // the first attempt may have failed here
 		}
 	}
-	s.st.Sequences[path]++
-	item.Sequence = s.st.Sequences[path]
+	s.st.Value.Sequences[path]++
+	item.Sequence = s.st.Value.Sequences[path]
 	item.Size = len(item.Content)
 	item.WrittenAt = time.Now().UTC()
 	if retried {
@@ -80,22 +81,82 @@ func (s *Service) send(path string, item protocol.Item, retried bool) (protocol.
 		queue.Remember(seen, digest, item)
 		item.Writer, _, _ = strings.Cut(item.Writer, " ")
 	}
+	if s.st.Shared() {
+		s.st.Value.Recent[path] = append(fresh(s.st.Value.Recent[path]), item)
+	}
+	if err := s.save(); err != nil {
+		return protocol.Item{}, err
+	}
+	s.offer(path, item)
+	item.Content = ""
+	return item, nil
+}
+
+// fresh drops the items that every copy has seen or is too late for.
+func fresh(items []protocol.Item) []protocol.Item {
+	if len(items) >= backlog {
+		items = items[len(items)-backlog+1:]
+	}
+	for len(items) > 0 && time.Since(items[0].WrittenAt) > 3*unread {
+		items = items[1:]
+	}
+	return slices.Clone(items)
+}
+
+// offer gives the listeners on this copy an item that they do not have yet.
+// One that is too far behind, or has missed an item, must join again. The lock
+// must be held.
+func (s *Service) offer(path string, item protocol.Item) {
 	for l := range s.listeners[path] {
-		select {
-		case l.items <- item:
-		default: // too far behind
-			delete(s.listeners[path], l)
-			close(l.items)
+		if item.Sequence <= l.after {
+			continue
+		}
+		if item.Sequence == l.after+1 {
+			l.after++
+			select {
+			case l.items <- item:
+				continue
+			default:
+			}
+		}
+		delete(s.listeners[path], l)
+		close(l.items)
+	}
+}
+
+// deliver offers what other copies of the service have sent, and wakes those
+// who wait for a queue.
+func (s *Service) deliver() {
+	for path, items := range s.st.Value.Recent {
+		for _, item := range items {
+			s.offer(path, item)
 		}
 	}
-	item.Content = ""
-	return item, s.save()
+	for path := range s.st.Value.Queues {
+		s.arrived(path)
+	}
+}
+
+// watch looks every second for what other copies have saved.
+func (s *Service) watch(ctx context.Context) {
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			s.mu.Lock()
+			_ = s.refresh()
+			s.mu.Unlock()
+		}
+	}
 }
 
 func (s *Service) join(path string) *listener {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	l := &listener{items: make(chan protocol.Item, backlog)}
+	l := &listener{items: make(chan protocol.Item, backlog), after: s.st.Value.Sequences[path]}
 	if s.listeners[path] == nil {
 		s.listeners[path] = map[*listener]bool{}
 	}
@@ -194,7 +255,7 @@ func (s *Service) connect(ctx context.Context, c *rpc.Caller, in protocol.Connec
 func (s *Service) recordURL() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.st.Record.URL
+	return s.st.Value.Record.URL
 }
 
 // openStream serves a channel's own address.
@@ -312,7 +373,7 @@ func (s *Service) clip(server *rpc.Server, w http.ResponseWriter, r *http.Reques
 func (s *Service) leasedClip(identity, lease string) (*queue.Entry, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for path, q := range s.st.Queues {
+	for path, q := range s.st.Value.Queues {
 		if s.allowed(identity, path, protocol.Read) != nil {
 			continue
 		}

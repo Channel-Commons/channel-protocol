@@ -12,6 +12,7 @@ import (
 	"github.com/Channel-Commons/channel-protocol/reference/media"
 	"github.com/Channel-Commons/channel-protocol/reference/protocol"
 	"github.com/Channel-Commons/channel-protocol/reference/rpc"
+	"github.com/Channel-Commons/channel-protocol/reference/store"
 )
 
 type playInput struct {
@@ -166,11 +167,13 @@ func (s *Service) follow(ctx context.Context, name string, r media.Reporter) {
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if bytes.Equal(s.st.Positions[name], memory) {
-			return
-		}
-		s.st.Positions[name] = memory
-		if err := s.save(); err != nil {
+		if err := store.Again(func() error {
+			if bytes.Equal(s.st.Value.Positions[name], memory) {
+				return nil
+			}
+			s.st.Value.Positions[name] = memory
+			return s.save()
+		}); err != nil {
 			s.cfg.Log.Error("state not saved", "error", err)
 		}
 	}

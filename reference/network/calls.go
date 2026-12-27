@@ -55,7 +55,7 @@ type offers struct {
 func (n *Network) added(ctx context.Context, name string, fresh bool) ([]protocol.Operation, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	l := n.s.Services[name]
+	l := n.s.Value.Services[name]
 	if l == nil || l.Withdrawn {
 		return nil, protocol.Errorf(protocol.NotFound, "no service %s", name)
 	}
@@ -183,7 +183,7 @@ func (n *Network) read(ctx context.Context, url, kind string) ([]byte, error) {
 func (n *Network) shown(service string) []view {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if l := n.s.Services[service]; l != nil && !l.Withdrawn && n.offers[l.URL] != nil {
+	if l := n.s.Value.Services[service]; l != nil && !l.Withdrawn && n.offers[l.URL] != nil {
 		return n.offers[l.URL].views
 	}
 	return nil
@@ -291,7 +291,7 @@ func (n *Network) tools(ctx context.Context, h http.Header, all []*rpc.Op) ([]*r
 	}
 	n.mu.Lock()
 	var names []string
-	for name, l := range n.s.Services {
+	for name, l := range n.s.Value.Services {
 		if !l.Withdrawn && n.view(l).Status == "online" {
 			names = append(names, name)
 		}

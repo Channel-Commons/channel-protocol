@@ -20,14 +20,16 @@ import (
 )
 
 type Config struct {
-	Name       string        // the network, such as example.net
-	Address    string        // where the root answers. Defaults to Name
-	URL        string        // base URL of the root
-	Dir        string        // where state is kept
-	StaleAfter time.Duration // default 90 seconds
-	TokenLife  time.Duration // default and maximum 10 minutes
-	AllowURL   bool          // let owners name a service URL, for local use
-	HTTP       *http.Client  // used to forward requests
+	Name       string          // the network, such as example.net
+	Address    string          // where the root answers. Defaults to Name
+	URL        string          // base URL of the root
+	Dir        string          // where state is kept, unless Store is set
+	Store      store.Store     // where state is kept
+	Key        protocol.Signer // the network's key. By default it is made and kept with the state
+	StaleAfter time.Duration   // default 90 seconds
+	TokenLife  time.Duration   // default and maximum 10 minutes
+	AllowURL   bool            // let owners name a service URL, for local use
+	HTTP       *http.Client    // used to forward requests
 	Log        *slog.Logger
 
 	// Identify says whose connection comes from an address, or "". With it,
@@ -61,7 +63,7 @@ type listing struct {
 }
 
 type state struct {
-	Key        protocol.Key        `json:"key"`
+	Key        protocol.Key        `json:"key,omitzero"`
 	Identities map[string]*member  `json:"identities"`
 	Services   map[string]*listing `json:"services"`
 	Queue      *queue.Queue        `json:"queue"`
@@ -70,12 +72,11 @@ type state struct {
 }
 
 type Network struct {
-	cfg  Config
-	path string
-	via  *client.REST
-	web  *http.Client // for descriptions of apps
-	mu   sync.Mutex
-	s    state
+	cfg Config
+	via *client.REST
+	web *http.Client // for descriptions of apps
+	mu  sync.Mutex
+	s   *store.Kept[state]
 
 	offers  map[string]*offers // by URL
 	clients map[string]*clientInfo
@@ -96,56 +97,100 @@ func New(cfg Config) (*Network, error) {
 	if cfg.TokenLife == 0 || cfg.TokenLife > protocol.MaxTokenLife {
 		cfg.TokenLife = protocol.MaxTokenLife
 	}
-	n := &Network{cfg: cfg, path: filepath.Join(cfg.Dir, "network.json"), via: &client.REST{HTTP: client.Direct(cfg.HTTP), Most: maxAnswer},
+	if cfg.Store == nil {
+		cfg.Store = store.File(filepath.Join(cfg.Dir, "network.json"))
+	}
+	n := &Network{cfg: cfg, via: &client.REST{HTTP: client.Direct(cfg.HTTP), Most: maxAnswer},
 		web: client.Direct(&http.Client{}), offers: map[string]*offers{}, clients: map[string]*clientInfo{}, asks: map[string]*ask{}, codes: map[string]*ask{}}
-	n.s = state{Identities: map[string]*member{}, Services: map[string]*listing{},
-		Queue: queue.New(protocol.Remove), Replies: map[string]string{}, Apps: map[string]*signIn{}}
-	if err := store.Load(n.path, &n.s); err != nil {
-		return nil, err
-	}
-	if n.s.Key.IsZero() {
-		n.s.Key = protocol.NewKey()
-	}
 	for _, p := range cfg.People {
 		if err := protocol.CheckName("id", p.ID); err != nil {
 			return nil, err
 		}
-		if m := n.s.Identities[p.ID]; m == nil {
-			n.s.Identities[p.ID] = &member{Identity: p}
+	}
+	var err error
+	n.s, err = store.Keep(cfg.Store, func() state {
+		return state{Identities: map[string]*member{}, Services: map[string]*listing{},
+			Queue: queue.New(protocol.Remove), Replies: map[string]string{}, Apps: map[string]*signIn{}}
+	})
+	if err != nil {
+		return nil, err
+	}
+	return n, store.Again(n.prepare)
+}
+
+// prepare adds what the configuration says to the state.
+func (n *Network) prepare() error {
+	cfg := n.cfg
+	if cfg.Key == nil && n.s.Value.Key.IsZero() {
+		n.s.Value.Key = protocol.NewKey()
+	}
+	for _, p := range cfg.People {
+		if m := n.s.Value.Identities[p.ID]; m == nil {
+			n.s.Value.Identities[p.ID] = &member{Identity: p}
 		} else if m.Key != "" {
 			cfg.Log.Warn("this person registered with a key before, and that key still works", "identity", p.ID)
 		}
 	}
-	for id, s := range n.s.Apps {
+	for id, s := range n.s.Value.Apps {
 		listed := cfg.People == nil || slices.ContainsFunc(cfg.People, func(p protocol.Identity) bool { return p.ID == s.Identity })
 		if !n.canSignIn() || !listed || !slices.Contains(cfg.Apps, s.Client) {
 			cfg.Log.Info("app signed out, because it or its person is no longer listed", "app", s.Name, "identity", s.Identity)
-			delete(n.s.Apps, id)
+			delete(n.s.Value.Apps, id)
 		}
 	}
-	return n, n.save()
+	return n.save()
+}
+
+// key signs for the network.
+func (n *Network) key() protocol.Signer {
+	if n.cfg.Key != nil {
+		return n.cfg.Key
+	}
+	return n.s.Value.Key
 }
 
 // memberKey stands in for the key of a person who has none.
 func memberKey(id string) string { return "identity:" + id }
 
-func (n *Network) save() error { return store.Save(n.path, &n.s) }
+func (n *Network) save() error { return n.s.Save() }
+
+// refresh takes over what another copy of the root has saved. The lock must be
+// held.
+func (n *Network) refresh() error {
+	if err := n.s.Refresh(); err != nil {
+		n.cfg.Log.Error("state not read", "error", err)
+		return protocol.Errorf(protocol.Unavailable, "the network cannot read its records now")
+	}
+	return nil
+}
+
+// again repeats an operation when another copy of the root changed the state
+// first.
+func again[In, Out any](op func(context.Context, *rpc.Caller, In) (Out, error)) func(context.Context, *rpc.Caller, In) (Out, error) {
+	return func(ctx context.Context, c *rpc.Caller, in In) (out Out, err error) {
+		err = store.Again(func() error { out, err = op(ctx, c, in); return err })
+		return out, err
+	}
+}
 
 // authenticate accepts a proof from any key, or a token addressed to the root.
 func (n *Network) authenticate(bearer string) (*rpc.Caller, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if err := n.refresh(); err != nil {
+		return nil, err
+	}
 	if protocol.Kind(bearer) == protocol.TokenKind {
-		c, err := protocol.Verify(bearer, protocol.TokenKind, n.s.Key.Public())
+		c, err := protocol.Verify(bearer, protocol.TokenKind, n.key().Public())
 		if err != nil {
 			return nil, err
 		}
-		m := n.s.Identities[c.Subject]
+		m := n.s.Value.Identities[c.Subject]
 		if c.Audience != n.cfg.Address || c.Issuer != n.cfg.Name || m == nil {
 			return nil, protocol.Errorf(protocol.Unauthenticated, "the token is not for this network root")
 		}
 		// Removing an app takes effect at once here.
-		if s := n.s.Apps[c.SignIn]; c.App != "" && (s == nil || s.Identity != m.ID) {
+		if s := n.s.Value.Apps[c.SignIn]; c.App != "" && (s == nil || s.Identity != m.ID) {
 			return nil, protocol.Errorf(protocol.Unauthenticated, "%s no longer allows %s", m.ID, c.App)
 		}
 		caller := &rpc.Caller{Key: m.Key, Identity: m.ID, App: c.App, SignIn: c.SignIn, Until: c.ExpiresAt}
@@ -162,12 +207,12 @@ func (n *Network) authenticate(bearer string) (*rpc.Caller, error) {
 		return nil, protocol.Errorf(protocol.Unauthenticated, "the proof is for another network")
 	}
 	caller := &rpc.Caller{Key: c.Key}
-	for _, m := range n.s.Identities {
+	for _, m := range n.s.Value.Identities {
 		if m.Key == c.Key {
 			caller.Identity = m.ID
 		}
 	}
-	for _, l := range n.s.Services {
+	for _, l := range n.s.Value.Services {
 		if l.Key == c.Key && !l.Withdrawn {
 			caller.Service = l.Name
 		}
@@ -214,10 +259,10 @@ func (n *Network) Handler() http.Handler {
 	token.Recognised = n.cfg.Identify != nil
 	s.Ops = []*rpc.Op{
 		describe,
-		rpc.Define("write_item", "POST", "/v1/queue/items", "Send a registration message to the network", n.write),
+		rpc.Define("write_item", "POST", "/v1/queue/items", "Send a registration message to the network", again(n.write)),
 		rpc.Define("inspect_queue", "GET", "/v1/queue", "List replies waiting for you, without content", n.inspect),
-		rpc.Define("pull_item", "POST", "/v1/queue/pulls", "Lease your next reply", n.pull),
-		rpc.Define("ack_item", "POST", "/v1/queue/acknowledgements", "Consume a leased reply", n.ack),
+		rpc.Define("pull_item", "POST", "/v1/queue/pulls", "Lease your next reply", again(n.pull)),
+		rpc.Define("ack_item", "POST", "/v1/queue/acknowledgements", "Consume a leased reply", again(n.ack)),
 		token,
 		rpc.Define("search", "GET", "/v1/services", "Find services and channels", n.search),
 		rpc.Define("get_service", "GET", "/v1/services/{name}", "Look up one service", n.lookup),
@@ -225,12 +270,15 @@ func (n *Network) Handler() http.Handler {
 		rpc.Define("connect", "POST", "/v1/connections", "Ask a service how to receive a broadcast", n.forwardConnect),
 		rpc.Define("call_service", "POST", "/v1/calls", "Use an operation that a service adds. get_service lists them", n.callService),
 		rpc.Define("list_apps", "GET", "/v1/apps", "List the apps that you allow to act for you", n.listApps),
-		rpc.Define("remove_app", "POST", "/v1/apps/removals", "Stop an app from acting for you", n.removeApp),
+		rpc.Define("remove_app", "POST", "/v1/apps/removals", "Stop an app from acting for you", again(n.removeApp)),
 	}
 	return n.recognised(s.Handler())
 }
 
 func (n *Network) describe(s *rpc.Server) protocol.Description {
+	n.mu.Lock()
+	key := n.key().Public()
+	n.mu.Unlock()
 	var ways []string
 	if !n.cfg.Closed {
 		ways = append(ways, protocol.ByKey)
@@ -242,7 +290,7 @@ func (n *Network) describe(s *rpc.Server) protocol.Description {
 		ways = append(ways, protocol.ByOAuth)
 	}
 	d := protocol.Description{Role: "network", Revisions: protocol.Revisions, Registered: true,
-		Network: protocol.NetworkInfo{Name: n.cfg.Name, Key: n.s.Key.Public(), Identification: ways}, Key: n.s.Key.Public(),
+		Network: protocol.NetworkInfo{Name: n.cfg.Name, Key: key, Identification: ways}, Key: key,
 		Interfaces: protocol.Interfaces{REST: n.cfg.URL, MCP: n.cfg.URL + "/mcp"},
 		Service: protocol.Service{Name: "network", Description: "Registers identities and services", Address: n.cfg.Address,
 			URL: n.cfg.URL, Status: "online", Channels: []protocol.Channel{{Name: "Administration",
@@ -274,7 +322,7 @@ func (n *Network) write(_ context.Context, c *rpc.Caller, in protocol.WriteReque
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if m.Type == "service.heartbeat" {
-		l := n.s.Services[m.Body.Name]
+		l := n.s.Value.Services[m.Body.Name]
 		if l == nil || l.Withdrawn {
 			return out, protocol.Errorf(protocol.NotFound, "no service %s", m.Body.Name)
 		}
@@ -285,18 +333,18 @@ func (n *Network) write(_ context.Context, c *rpc.Caller, in protocol.WriteReque
 		return protocol.ItemResult{Item: protocol.Item{ID: in.ID, Writer: l.Name, WrittenAt: l.Seen}}, n.save()
 	}
 	digest := queue.Digest(in.Content)
-	old, err := queue.Retry(n.s.Queue.Seen, c.Key, in.ID, digest)
+	old, err := queue.Retry(n.s.Value.Queue.Seen, c.Key, in.ID, digest)
 	if err != nil {
 		return out, err
 	}
 	if old != nil {
-		n.offer(c.Key, in.ID, n.s.Replies[c.Key+" "+in.ID])
+		n.offer(c.Key, in.ID, n.s.Value.Replies[c.Key+" "+in.ID])
 		return protocol.ItemResult{Item: *old}, n.save()
 	}
-	n.s.Queue.Next++
-	out.Item = protocol.Item{ID: in.ID, Sequence: n.s.Queue.Next, Writer: c.Key, MediaType: "application/json",
+	n.s.Value.Queue.Next++
+	out.Item = protocol.Item{ID: in.ID, Sequence: n.s.Value.Queue.Next, Writer: c.Key, MediaType: "application/json",
 		Size: len(in.Content), WrittenAt: time.Now().UTC()}
-	queue.Remember(n.s.Queue.Seen, digest, out.Item)
+	queue.Remember(n.s.Value.Queue.Seen, digest, out.Item)
 	reply := protocol.Reply{InReplyTo: in.ID, OK: true}
 	if err := n.apply(c, m, &reply); err != nil {
 		reply = protocol.Reply{InReplyTo: in.ID, Error: protocol.AsError(err)}
@@ -305,7 +353,7 @@ func (n *Network) write(_ context.Context, c *rpc.Caller, in protocol.WriteReque
 	if err != nil {
 		return out, err
 	}
-	n.s.Replies[c.Key+" "+in.ID] = string(raw)
+	n.s.Value.Replies[c.Key+" "+in.ID] = string(raw)
 	n.offer(c.Key, in.ID, string(raw))
 	n.cfg.Log.Info("registration", "type", m.Type, "ok", reply.OK)
 	return out, n.save()
@@ -313,12 +361,12 @@ func (n *Network) write(_ context.Context, c *rpc.Caller, in protocol.WriteReque
 
 // offer queues a reply unless the same one is still waiting.
 func (n *Network) offer(key, id, reply string) {
-	for _, e := range n.s.Queue.Entries {
+	for _, e := range n.s.Value.Queue.Entries {
 		if e.To == key && e.Item.ID == "r-"+id {
 			return
 		}
 	}
-	n.s.Queue.Add(queue.Entry{To: key, Item: protocol.Item{ID: "r-" + id, Writer: n.cfg.Name,
+	n.s.Value.Queue.Add(queue.Entry{To: key, Item: protocol.Item{ID: "r-" + id, Writer: n.cfg.Name,
 		MediaType: "application/json", Size: len(reply), Content: reply}})
 }
 
@@ -329,7 +377,7 @@ func (n *Network) apply(c *rpc.Caller, m protocol.Message, reply *protocol.Reply
 	case "service.register":
 		return n.registerService(c, m.Body, reply)
 	case "service.update", "service.withdraw":
-		l := n.s.Services[m.Body.Name]
+		l := n.s.Value.Services[m.Body.Name]
 		if l == nil || l.Withdrawn {
 			return protocol.Errorf(protocol.NotFound, "no service %s", m.Body.Name)
 		}
@@ -371,11 +419,11 @@ func (n *Network) registerIdentity(c *rpc.Caller, b protocol.MessageBody, reply 
 	if n.cfg.Closed {
 		return protocol.Errorf(protocol.AccessDenied, "this network does not accept new identities with a key. Its operator adds people")
 	}
-	if n.s.Identities[b.ID] != nil {
+	if n.s.Value.Identities[b.ID] != nil {
 		return protocol.Errorf(protocol.Conflict, "the id %s is taken", b.ID)
 	}
 	m := &member{Identity: protocol.Identity{ID: b.ID, DisplayName: b.DisplayName}, Key: c.Key}
-	n.s.Identities[b.ID] = m
+	n.s.Value.Identities[b.ID] = m
 	reply.Identity = &m.Identity
 	return nil
 }
@@ -396,7 +444,7 @@ func (n *Network) registerService(c *rpc.Caller, b protocol.MessageBody, reply *
 		return protocol.Errorf(protocol.InvalidRequest, "the consent is for a service named %s", name)
 	}
 	address := name + "." + n.cfg.Name
-	old := n.s.Services[name]
+	old := n.s.Value.Services[name]
 	if address == n.cfg.Address || old != nil && (!old.Withdrawn || old.Owner != c.Identity) {
 		return protocol.Errorf(protocol.Conflict, "the service name %s is taken", name)
 	}
@@ -411,7 +459,7 @@ func (n *Network) registerService(c *rpc.Caller, b protocol.MessageBody, reply *
 	if err := complete(&l.Service); err != nil {
 		return err
 	}
-	n.s.Services[name] = l
+	n.s.Value.Services[name] = l
 	reply.Service = n.view(l)
 	return nil
 }
@@ -450,7 +498,7 @@ func (n *Network) inspect(_ context.Context, c *rpc.Caller, in protocol.InspectR
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return protocol.ItemList{Items: n.s.Queue.Inspect(c.Key, limit, time.Now())}, nil
+	return protocol.ItemList{Items: n.s.Value.Queue.Inspect(c.Key, limit, time.Now())}, nil
 }
 
 func (n *Network) pull(_ context.Context, c *rpc.Caller, in protocol.PullRequest) (protocol.PullResult, error) {
@@ -463,7 +511,7 @@ func (n *Network) pull(_ context.Context, c *rpc.Caller, in protocol.PullRequest
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	e, lease, expires := n.s.Queue.Pull(c.Key, life, time.Now())
+	e, lease, expires := n.s.Value.Queue.Pull(c.Key, life, time.Now())
 	if e == nil {
 		return protocol.PullResult{}, nil
 	}
@@ -477,7 +525,7 @@ func (n *Network) ack(_ context.Context, c *rpc.Caller, in protocol.AckRequest) 
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if _, err := n.s.Queue.Ack(c.Key, in.Lease, time.Now()); err != nil {
+	if _, err := n.s.Value.Queue.Ack(c.Key, in.Lease, time.Now()); err != nil {
 		return protocol.AckResult{}, err
 	}
 	return protocol.AckResult{Consumed: true}, n.save()
@@ -491,16 +539,16 @@ func (n *Network) token(_ context.Context, c *rpc.Caller, in protocol.TokenReque
 	defer n.mu.Unlock()
 	if in.Audience != n.cfg.Address {
 		name, _ := strings.CutSuffix(in.Audience, "."+n.cfg.Name)
-		if l := n.s.Services[name]; l == nil || l.Withdrawn || l.Address != in.Audience {
+		if l := n.s.Value.Services[name]; l == nil || l.Withdrawn || l.Address != in.Audience {
 			return protocol.TokenResult{}, protocol.Errorf(protocol.NotFound, "no service at %s", in.Audience)
 		}
 	}
-	return n.mint(c, in.Audience, ""), nil
+	return n.mint(c, in.Audience, "")
 }
 
 // mint issues a token for the caller. One for the root itself does not outlast
 // the token that asked for it, so nobody can renew one for ever.
-func (n *Network) mint(c *rpc.Caller, audience, act string) protocol.TokenResult {
+func (n *Network) mint(c *rpc.Caller, audience, act string) (protocol.TokenResult, error) {
 	now := time.Now()
 	expires := now.Add(n.cfg.TokenLife).UTC()
 	claims := protocol.Claims{Issuer: n.cfg.Name, Subject: c.Identity, Audience: audience, Act: act, App: c.App, IssuedAt: now.Unix()}
@@ -511,7 +559,12 @@ func (n *Network) mint(c *rpc.Caller, audience, act string) protocol.TokenResult
 		}
 	}
 	claims.ExpiresAt = expires.Unix()
-	return protocol.TokenResult{Identity: c.Identity, ExpiresAt: expires, Token: n.s.Key.Sign(protocol.TokenKind, claims)}
+	token, err := protocol.Sign(n.key(), protocol.TokenKind, claims)
+	if err != nil {
+		n.cfg.Log.Error("token not signed", "error", err)
+		return protocol.TokenResult{}, protocol.Errorf(protocol.Unavailable, "the network cannot sign tokens now")
+	}
+	return protocol.TokenResult{Identity: c.Identity, ExpiresAt: expires, Token: token}, nil
 }
 
 func (n *Network) search(_ context.Context, c *rpc.Caller, in protocol.SearchRequest) (protocol.ServiceList, error) {
@@ -521,7 +574,7 @@ func (n *Network) search(_ context.Context, c *rpc.Caller, in protocol.SearchReq
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	for _, l := range n.s.Services {
+	for _, l := range n.s.Value.Services {
 		text := l.Name + " " + l.Description + " " + l.Address
 		for _, ch := range l.Channels {
 			text += " " + strings.Join([]string{ch.Name, ch.Description, ch.Address, ch.Delivery, ch.Stream}, " ")
@@ -546,7 +599,7 @@ func (n *Network) lookup(ctx context.Context, c *rpc.Caller, in protocol.NameReq
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	l := n.s.Services[in.Name]
+	l := n.s.Value.Services[in.Name]
 	if l == nil || l.Withdrawn {
 		return protocol.ServiceResult{}, protocol.Errorf(protocol.NotFound, "no service %s", in.Name)
 	}
@@ -560,16 +613,20 @@ func (n *Network) forward(ctx context.Context, c *rpc.Caller, service string, ca
 		return err
 	}
 	n.mu.Lock()
-	l := n.s.Services[service]
+	l := n.s.Value.Services[service]
 	if l == nil || l.Withdrawn {
 		n.mu.Unlock()
 		return protocol.Errorf(protocol.NotFound, "no service %s", service)
 	}
-	url, token := l.URL, n.mint(c, l.Address, "network").Token
+	url := l.URL
+	token, err := n.mint(c, l.Address, "network")
 	n.mu.Unlock()
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	err := call(ctx, url, token)
+	err = call(ctx, url, token.Token)
 	if protocol.Code(err) == protocol.Unavailable {
 		n.cfg.Log.Warn("forwarding failed", "service", service, "error", err)
 		return protocol.Errorf(protocol.Unavailable, "%s cannot be used now", service)

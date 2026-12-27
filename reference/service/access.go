@@ -35,7 +35,7 @@ func grantKey(identity, channel, right string) string { return identity + " " + 
 
 // current returns the stored grant with expiry applied. The lock must be held.
 func (s *Service) current(identity, channel, right string) *protocol.Grant {
-	g := s.st.Grants[grantKey(identity, channel, right)]
+	g := s.st.Value.Grants[grantKey(identity, channel, right)]
 	if g != nil && g.Status == "granted" && g.ExpiresAt != nil && !time.Now().Before(*g.ExpiresAt) {
 		g.Status = "expired"
 	}
@@ -44,7 +44,7 @@ func (s *Service) current(identity, channel, right string) *protocol.Grant {
 
 // allowed reports whether an identity holds a right. The lock must be held.
 func (s *Service) allowed(identity, channel, right string) error {
-	if identity == s.st.Record.Owner {
+	if identity == s.st.Value.Record.Owner {
 		return nil
 	}
 	if g := s.current(identity, channel, right); g != nil && g.Status == "granted" {
@@ -67,7 +67,7 @@ func (s *Service) hold(ctx context.Context, identity, channel, right string) (co
 			case <-tick.C:
 				s.mu.Lock()
 				err := s.allowed(identity, channel, right)
-				if !s.st.Registered {
+				if !s.st.Value.Registered || s.st.Age() > unread {
 					err = context.Canceled
 				}
 				s.mu.Unlock()

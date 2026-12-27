@@ -36,7 +36,7 @@ func NewKey() Key {
 
 // Public is the form used on the wire.
 func (k Key) Public() string {
-	return keyPrefix + b64.EncodeToString(k.private.Public().(ed25519.PublicKey))
+	return EncodePublic(k.private.Public().(ed25519.PublicKey))
 }
 
 func (k Key) IsZero() bool { return k.private == nil }
@@ -71,13 +71,33 @@ type header struct {
 	Typ string `json:"typ"`
 }
 
+// Signer signs with an Ed25519 key that may be kept elsewhere.
+type Signer interface {
+	Public() string
+	SignMessage(message []byte) ([]byte, error)
+}
+
+func (k Key) SignMessage(message []byte) ([]byte, error) {
+	return ed25519.Sign(k.private, message), nil
+}
+
 // Sign makes a JSON Web Token of the given kind.
 func (k Key) Sign(kind string, c Claims) string {
+	token, _ := Sign(k, kind, c)
+	return token
+}
+
+// Sign makes a JSON Web Token of the given kind with any signer.
+func Sign(s Signer, kind string, c Claims) (string, error) {
 	h, _ := json.Marshal(header{"EdDSA", kind})
 	body, _ := json.Marshal(c)
 	signed := b64.EncodeToString(h) + "." + b64.EncodeToString(body)
-	return signed + "." + b64.EncodeToString(ed25519.Sign(k.private, []byte(signed)))
+	signature, err := s.SignMessage([]byte(signed))
+	return signed + "." + b64.EncodeToString(signature), err
 }
+
+// EncodePublic is the form of a public key on the wire.
+func EncodePublic(k ed25519.PublicKey) string { return keyPrefix + b64.EncodeToString(k) }
 
 // Proof authenticates the key to a network root.
 func (k Key) Proof(network string) string {

@@ -6,6 +6,7 @@ import (
 
 	"github.com/Channel-Commons/channel-protocol/reference/protocol"
 	"github.com/Channel-Commons/channel-protocol/reference/queue"
+	"github.com/Channel-Commons/channel-protocol/reference/store"
 )
 
 // Take waits for the next item on one of the service's own text queues and
@@ -14,23 +15,33 @@ import (
 func (s *Service) Take(ctx context.Context, path string) (protocol.Item, error) {
 	for {
 		s.mu.Lock()
-		q, err := s.ownQueue(path)
-		if err != nil {
-			s.mu.Unlock()
-			return protocol.Item{}, err
-		}
-		now := time.Now()
-		if e, lease, _ := q.Pull(s.cfg.Owner, time.Minute, now); e != nil {
-			item := e.Item
-			_, err := q.Ack(s.cfg.Owner, lease, now)
-			if err == nil {
-				err = s.save()
+		var item *protocol.Item
+		err := store.Again(func() error {
+			q, err := s.ownQueue(path)
+			if err != nil {
+				return err
 			}
-			s.mu.Unlock()
-			return item, err
-		}
+			now := time.Now()
+			e, lease, _ := q.Pull(s.cfg.Owner, time.Minute, now)
+			if e == nil {
+				item = nil
+				return nil
+			}
+			found := e.Item
+			item = &found
+			if _, err := q.Ack(s.cfg.Owner, lease, now); err != nil {
+				return err
+			}
+			return s.save()
+		})
 		wait := s.arrival(path)
 		s.mu.Unlock()
+		if err != nil {
+			return protocol.Item{}, err
+		}
+		if item != nil {
+			return *item, nil
+		}
 		select {
 		case <-ctx.Done():
 			return protocol.Item{}, ctx.Err()
@@ -47,13 +58,20 @@ func (s *Service) Put(path, text string) (protocol.Item, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	q, err := s.ownQueue(path)
+	var item protocol.Item
+	err := store.Again(func() error {
+		q, err := s.ownQueue(path)
+		if err != nil {
+			return err
+		}
+		item = q.Add(queue.Entry{Item: protocol.Item{Writer: s.cfg.Name, MediaType: "text/plain", Content: text, Size: len(text)}})
+		return s.save()
+	})
 	if err != nil {
 		return protocol.Item{}, err
 	}
-	item := q.Add(queue.Entry{Item: protocol.Item{Writer: s.cfg.Name, MediaType: "text/plain", Content: text, Size: len(text)}})
 	s.arrived(path)
-	return item, s.save()
+	return item, nil
 }
 
 // ownQueue is a text queue of this service. The lock must be held.
@@ -65,7 +83,7 @@ func (s *Service) ownQueue(path string) (*queue.Queue, error) {
 	if ch.Delivery != protocol.Queue || ch.Stream != protocol.Text {
 		return nil, protocol.Errorf(protocol.InvalidRequest, "%s is not a text queue", path)
 	}
-	return s.st.Queues[path], nil
+	return s.st.Value.Queues[path], nil
 }
 
 // arrival is closed when an item is next added to the queue. The lock must be
